@@ -38,17 +38,22 @@ void _logprintf(const char *file, unsigned int line, char *fmt, ...) {
   char *str = NULL;
 
   va_list ap, apcpy;
+  va_start(ap, fmt);
   va_copy(apcpy, ap);
-  va_start(apcpy, fmt);
 
   int bytes = vsnprintf(NULL, 0, fmt, apcpy);
 
   va_end(apcpy);
-  if((str = (char *)MALLOC(bytes+1)) == NULL) {
+  if(bytes < 0) {
+    va_end(ap);
+    return;
+  }
+
+  if((str = (char *)MALLOC((size_t)bytes+1)) == NULL) {
+    va_end(ap);
     OUT_OF_MEMORY
   }
-  va_start(ap, fmt);
-  vsprintf(str, fmt, ap);
+  vsnprintf(str, (size_t)bytes + 1, fmt, ap);
   va_end(ap);
 
   _logprintln(file, line, str);
@@ -82,17 +87,25 @@ void _logprintf_P(const char *file, unsigned int line, const __FlashStringHelper
   char *str = NULL;
 
   va_list ap, apcpy;
+  va_start(ap, fmt);
   va_copy(apcpy, ap);
-  va_start(apcpy, fmt);
 
   int bytes = vsnprintf(NULL, 0, foo, apcpy);
 
   va_end(apcpy);
-  if((str = (char *)MALLOC(bytes+1)) == NULL) {
+
+  if(bytes < 0) {
+    va_end(ap);
+    FREE(foo);
+    return;
+  }
+
+  if((str = (char *)MALLOC((size_t)bytes+1)) == NULL) {
+    va_end(ap);
+    FREE(foo);
     OUT_OF_MEMORY
   }
-  va_start(ap, fmt);
-  vsprintf(str, foo, ap);
+  vsnprintf(str, (size_t)bytes + 1, foo, ap);
   va_end(ap);
 
   _logprintln(file, line, str);
