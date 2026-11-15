@@ -603,6 +603,21 @@ bar", 127 } }, 0 }, // Newline
   /*
    * Invalid rules
    */
+  /*
+   * Keywords are only keywords when they are not the start of a longer word
+   */
+  { "if 1 == 1 then oncat(1); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "ifon foo($a, $b) then $a = $b; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = 1; endend", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 thenif 2 == 2 then $a = 1; end end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = nullx; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = 1; elsex $a = 2; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = 1; elseifx 1 == 2 then $a = 2; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = 1; en", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = 1; els", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = 1; end els", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 th", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = nul", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "", { { NULL, 0 } }, { { NULL, 0 } }, 1 },
   { "foo", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "foo(", { { NULL, 0 } }, { { NULL, 0 } }, -1 },

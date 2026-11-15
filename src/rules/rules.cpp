@@ -327,6 +327,22 @@ static int8_t lexer_parse_number(char *text, uint16_t len, uint16_t *pos) {
   }
 }
 
+/*
+ * A keyword (if, then, else, elseif, end, on, null) is only a keyword when it
+ * is not the start of a longer word. Otherwise `oncat(` is read as `on cat(`,
+ * `ifon` as `if on` and `endend` as `end end`.
+ */
+static uint8_t lexer_keyword_end(char *text, uint16_t len, uint16_t pos) {
+  if(pos >= len) {
+    return 1;
+  }
+  char current = getval(text[pos]);
+  return !((current >= 'a' && current <= 'z') ||
+           (current >= 'A' && current <= 'Z') ||
+           (current >= '0' && current <= '9') ||
+           current == '_');
+}
+
 static uint16_t lexer_parse_string(char *text, uint16_t len, uint16_t *pos) {
   if(*pos >= len) {
     return 0;
@@ -958,7 +974,7 @@ static int8_t rule_prepare(char **text,
 
       pos += 7;
       nrblocks++;*/
-    } else if(tolower(current) == 'i' && tolower(next) == 'f') {
+    } else if(tolower(current) == 'i' && tolower(next) == 'f' && lexer_keyword_end((*text), *len, pos+2)) {
       nrtokens++;
       *bcsize += sizeof(struct vm_top_t);
 
@@ -973,13 +989,13 @@ static int8_t rule_prepare(char **text,
       pos += 2;
       nrblocks++;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
-              pos+4 < *len &&
+              pos+5 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 's' &&
                 tolower(getval((*text)[pos+3])) == 'e' &&
                 tolower(getval((*text)[pos+4])) == 'i' &&
                 tolower(getval((*text)[pos+5])) == 'f'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+6)
             ) {
       *bcsize += sizeof(struct vm_top_t);
       *bcsize += sizeof(struct vm_top_t);
@@ -995,7 +1011,7 @@ static int8_t rule_prepare(char **text,
       do_test = 1;
 
       pos+=6;
-    } else if(tolower(current) == 'o' && tolower(next) == 'n') {
+    } else if(tolower(current) == 'o' && tolower(next) == 'n' && lexer_keyword_end((*text), *len, pos+2)) {
       do_test = 0;
       nrtokens++;
       pos+=2;
@@ -1032,11 +1048,11 @@ static int8_t rule_prepare(char **text,
 #endif
       nrblocks++;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
-              pos+2 < *len &&
+              pos+3 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 's' &&
                 tolower(getval((*text)[pos+3])) == 'e'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
       nrtokens++;
       *bcsize += sizeof(struct vm_top_t);
@@ -1046,11 +1062,11 @@ static int8_t rule_prepare(char **text,
       pos+=4;
       setval((*text)[tpos], TELSE); tpos++;
     } else if(tolower(current) == 't' && tolower(next) == 'h' &&
-              pos+2 < *len &&
+              pos+3 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 'e' &&
                 tolower(getval((*text)[pos+3])) == 'n'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
       if(do_test == 1) {
         do_test = 0;
@@ -1064,17 +1080,18 @@ static int8_t rule_prepare(char **text,
       setval((*text)[tpos], TTHEN); tpos++;
       ctx = TTHEN;
     } else if(tolower(current) == 'e' && tolower(next) == 'n' &&
-              pos+1 < *len && tolower(getval((*text)[pos+2])) == 'd') {
+              pos+2 < *len && tolower(getval((*text)[pos+2])) == 'd' &&
+              lexer_keyword_end((*text), *len, pos+3)) {
       nrtokens++;
       pos+=3;
       nrblocks--;
       mmu_set_uint8(&(*text)[tpos], TEND); tpos++;
     } else if(tolower(current) == 'n' && tolower(next) == 'u' &&
-              pos+2 < *len &&
+              pos+3 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 'l' &&
                 tolower(getval((*text)[pos+3])) == 'l'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
       nrtokens++;
       *heapsize += sizeof(struct vm_vnull_t);
