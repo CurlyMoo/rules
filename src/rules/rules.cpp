@@ -518,6 +518,20 @@ static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *s
   return -1;
 }
 
+/* Discard variable entries appended while compiling a rule that failed. */
+static void varstack_rollback(uint16_t nrbytes) {
+  uint16_t current = varstack->nrbytes;
+
+  while(current > nrbytes) {
+    struct vm_vchar_t *value = (struct vm_vchar_t *)&varstack->buffer[current - sizeof(struct vm_vchar_t)];
+    FREE(value->value);
+    memset(value, 0, sizeof(struct vm_vchar_t));
+    current -= sizeof(struct vm_vchar_t);
+  }
+
+  setval(varstack->nrbytes, nrbytes);
+}
+
 static int32_t varstack_find(char **text, uint16_t start, uint16_t len) {
   uint32_t a = varstack->nrbytes;
   uint32_t i = 0, x = 0;
@@ -5286,6 +5300,12 @@ uint16_t rules_memused(void) {
 }
 #endif
 
+#ifndef ESP8266
+uint16_t rules_test_varstack_nrbytes(void) {
+  return (varstack == NULL) ? 0 : varstack->nrbytes;
+}
+#endif
+
 void rules_gc(struct rules_t ***rules, uint8_t *nrrules) {
   uint16_t i = 0;
 
@@ -5309,8 +5329,10 @@ void rules_gc(struct rules_t ***rules, uint8_t *nrrules) {
       }
       i += sizeof(struct vm_vchar_t)-1;
     }
-    if(varstack->nrbytes > 0 && varstack->buffer != NULL) {
+    if(varstack->buffer != NULL) {
       FREE(varstack->buffer);
+      varstack->buffer = NULL;
+      varstack->bufsize = 0;
     }
     FREE(varstack);
   }
@@ -5383,6 +5405,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   }
 
   mempool_rule = mempool;
+  uint16_t mempool_rule_checkpoint = mempool_rule->len;
   if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)+1))) == NULL) {
     OUT_OF_MEMORY
   }
@@ -5497,6 +5520,10 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       }
     }
 
+    /* Keep the pool checkpoint so a failed compile can release its reservation. */
+    struct pbuf *mempool_code = mempool;
+    uint16_t mempool_code_checkpoint = mempool_code->len;
+
     setval(obj->bc.bufsize, bcsize);
 
     obj->bc.buffer = (unsigned char *)&((unsigned char *)mempool->payload)[mempool->len];
@@ -5534,11 +5561,14 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     clock_gettime(CLOCK_MONOTONIC, &timestamp.first);
 #endif
     /*LCOV_EXCL_STOP*/
+    uint16_t varstack_checkpoint = getval(varstack->nrbytes);
     if(rule_create((char **)&input->payload, obj) == -1) {
+      varstack_rollback(varstack_checkpoint);
+      mempool_code->len = mempool_code_checkpoint;
+      mempool_rule->len = mempool_rule_checkpoint;
       if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
         OUT_OF_MEMORY
       }
-      mempool_rule->len -= sizeof(struct rules_t);
       (*nrrules)--;
 #if defined(DEBUG) || defined(COVERALLS)
       memused = 0;

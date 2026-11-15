@@ -1220,6 +1220,14 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
   }
 
   FREE(cpytxt);
+  for(y=0;y<nrrules;y++) {
+    struct varstack_t *table = (struct varstack_t *)rules[y]->userdata;
+    if(table != NULL) {
+      FREE(table->array);
+      FREE(table);
+      rules[y]->userdata = NULL;
+    }
+  }
   rules_gc(&rules, &nrrules);
 }
 
@@ -1320,6 +1328,14 @@ void check_rule_by_name(unsigned char *mempool, uint16_t size) {
   }
 
   FREE(cpytxt);
+  for(y=0;y<nrrules;y++) {
+    struct varstack_t *table = (struct varstack_t *)rules[y]->userdata;
+    if(table != NULL) {
+      FREE(table->array);
+      FREE(table);
+      rules[y]->userdata = NULL;
+    }
+  }
   rules_gc(&rules, &nrrules);
 }
 
@@ -1600,8 +1616,154 @@ int8_t run_two_mempools(struct pbuf *mem) {
 }
 
 
-#ifndef ESP8266
-int main(void) {
+#if !defined(ESP8266) && !defined(ESP32)
+static int test_varstack_rollback_edge_case(void) {
+  struct rules_t **test_rules = NULL;
+  uint8_t test_nrrules = 0;
+  unsigned char pool[MEMPOOL_SIZE];
+  struct pbuf mem;
+  memset(pool, 0, sizeof(pool));
+  memset(&mem, 0, sizeof(mem));
+  mem.payload = pool;
+  mem.tot_len = sizeof(pool);
+
+  memset(&rule_options, 0, sizeof(struct rule_options_t));
+  rule_options.is_variable_cb = is_variable;
+  rule_options.is_event_cb = is_event;
+  rule_options.done_cb = rule_done_cb;
+  rule_options.vm_value_set = vm_value_set;
+  rule_options.vm_value_get = vm_value_get;
+  rule_options.event_cb = event_cb;
+
+  char good[] = "if 1 == 1 then $baselineprobe = 1; end";
+  struct pbuf input;
+  memset(&input, 0, sizeof(input));
+  input.payload = good;
+  input.tot_len = strlen(good);
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) != 0) {
+    fprintf(stderr, "rollback edge test: baseline rule failed\n");
+
+    int y = 0;
+    for(y=0;y<test_nrrules;y++) {
+      struct varstack_t *table = (struct varstack_t *)test_rules[y]->userdata;
+      if(table != NULL) {
+        FREE(table->array);
+        FREE(table);
+        test_rules[y]->userdata = NULL;
+      }
+    }
+
+    rules_gc(&test_rules, &test_nrrules);
+    return 1;
+  }
+  uint16_t before = rules_test_varstack_nrbytes();
+  uint16_t pool_before = mem.len;
+
+  char bad[] = "if 1 == 1 then $rollbackprobe = foo(); end";
+  memset(&input, 0, sizeof(input));
+  input.payload = bad;
+  input.tot_len = strlen(bad);
+  int8_t ret = rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL);
+  uint16_t after = rules_test_varstack_nrbytes();
+  uint16_t pool_after = mem.len;
+  printf("rollback edge test: ret=%d varstack before=%u after=%u pool before=%u after=%u\n", ret, before, after, pool_before, pool_after);
+  int failed = (ret != -1 || before != after || pool_before != pool_after);
+
+  int y = 0;
+  for(y=0;y<test_nrrules;y++) {
+    struct varstack_t *table = (struct varstack_t *)test_rules[y]->userdata;
+    if(table != NULL) {
+      FREE(table->array);
+      FREE(table);
+      test_rules[y]->userdata = NULL;
+    }
+  }
+
+  rules_gc(&test_rules, &test_nrrules);
+  return failed;
+}
+
+extern int8_t rule_function_round_callback(void);
+extern int8_t rule_function_ceil_callback(void);
+extern int8_t rule_function_floor_callback(void);
+
+static int check_callback_error_stack(int8_t (*callback)(void), uint8_t argc) {
+
+  for(uint8_t i = 0; i < argc; i++) {
+    rules_pushinteger((int32_t)i + 1);
+  }
+
+  int8_t ret = callback();
+  uint8_t top = rules_gettop();
+
+  printf("callback stack test: ret=%d top=%u\n", ret, top);
+
+  while(rules_gettop() > 0) {
+    rules_remove(1);
+  }
+
+  return (ret != -1 || top != 0);
+}
+
+static int test_callback_failure_stack(void) {
+  struct rules_t **test_rules = NULL;
+  uint8_t test_nrrules = 0;
+  unsigned char pool[MEMPOOL_SIZE];
+  struct pbuf mem;
+
+  memset(pool, 0, sizeof(pool));
+  memset(&mem, 0, sizeof(mem));
+  mem.payload = pool;
+  mem.tot_len = sizeof(pool);
+
+  memset(&rule_options, 0, sizeof(struct rule_options_t));
+  rule_options.is_variable_cb = is_variable;
+  rule_options.is_event_cb = is_event;
+  rule_options.done_cb = rule_done_cb;
+  rule_options.vm_value_set = vm_value_set;
+  rule_options.vm_value_get = vm_value_get;
+  rule_options.event_cb = event_cb;
+
+  char source[] = "if 1 == 1 then $probe = 1; end";
+  struct pbuf input;
+  memset(&input, 0, sizeof(input));
+  input.payload = source;
+  input.tot_len = strlen(source);
+
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) != 0) {
+    fprintf(stderr, "callback stack test: rule init failed\n");
+    int y = 0;
+    for(y=0;y<test_nrrules;y++) {
+      struct varstack_t *table = (struct varstack_t *)test_rules[y]->userdata;
+      if(table != NULL) {
+        FREE(table->array);
+        FREE(table);
+        test_rules[y]->userdata = NULL;
+      }
+    }
+    rules_gc(&test_rules, &test_nrrules);
+    return 1;
+  }
+
+  int failed = 0;
+  failed |= check_callback_error_stack(rule_function_round_callback, 3);
+  failed |= check_callback_error_stack(rule_function_ceil_callback, 2);
+  failed |= check_callback_error_stack(rule_function_floor_callback, 2);
+
+  int y = 0;
+  for(y=0;y<test_nrrules;y++) {
+    struct varstack_t *table = (struct varstack_t *)test_rules[y]->userdata;
+    if(table != NULL) {
+      FREE(table->array);
+      FREE(table);
+      test_rules[y]->userdata = NULL;
+    }
+  }
+  rules_gc(&test_rules, &test_nrrules);
+  return failed;
+}
+
+int main(int argc, char **argv) {
   int nrtests = sizeof(unittests)/sizeof(unittests[0]), i = 0;
 
   unsigned char *mempool = (unsigned char *)MALLOC(MEMPOOL_SIZE*2);
@@ -1709,6 +1871,18 @@ int main(void) {
       FREE(mempool);
     }
   }
+
+  /* Run the varstack rollback regression after the regular suite. */
+  if(test_varstack_rollback_edge_case() != 0) {
+    fprintf(stderr, "FAIL: varstack rollback edge case\n");
+    return 1;
+  }
+
+  if(test_callback_failure_stack() != 0) {
+    fprintf(stderr, "FAIL: callback stack invariant\n");
+    return 1;
+  }
+
   printf("All test done\n");
   return 0;
 }
