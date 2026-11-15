@@ -25,6 +25,9 @@ int8_t rule_function_floor_callback(void) {
   uint8_t nr = rules_gettop();
 
   if(nr > 1) {
+    while(nr > 0) {
+      rules_remove(nr--);
+    }
     return -1;
   }
 

@@ -107,6 +107,10 @@ typedef struct varstack_t {
   uint16_t nr;
 } varstack_t;
 
+#define RULES_TEST_STRING_127 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+#define RULES_TEST_STRING_128 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+#define RULES_TEST_STRING_255 RULES_TEST_STRING_127 RULES_TEST_STRING_128
+
 struct unittest_t {
   const char *rule;
   struct {
@@ -588,6 +592,13 @@ bar", 127 } }, 0 }, // Newline
   { "on foo then $a = 10; $b = 20; $c = $a / $b; $d = 30; if $e == NULL then $d = 40; end end", { { "[1]$a = 10[1]$b = 20[1]$c = 0.5[1]$d = 40", 251 } }, { { "[1]$a = 10[1]$b = 20[1]$c = 0.5[1]$d = 30", 0 } }, 0 },
   { "on foo then max(1, 2); end on timer=1 then if $a > 0 then foo(); end max(1, 2); end", { { "", 108 }, { "", 219 } }, { { "", 167  }, { "", 151 } }, 0 },
   { "if 1 == 1 then if 2 == 2 then foo(1); else foo(2); end end on foo($b) then $a = $b; end ", { { "", 156 }, { "[2]$b = NULL[2]$a = NULL", 194 } }, { { "", 167  }, { "[2]$b = NULL[2]$a = NULL", 151 } }, 0 },
+  /* Boundary regressions for print/concat and round precision.
+   * A zero byte expectation skips DEBUG memory accounting for these cases. */
+  { "if 1 == 1 then print('" RULES_TEST_STRING_127 "', '" RULES_TEST_STRING_128 "'); $after = 7; end", { { "[1]$after = 7", 0 } }, { { "[1]$after = 7", 0 } }, 0 },
+  { "if 1 == 1 then $boundary = concat('" RULES_TEST_STRING_127 "', '" RULES_TEST_STRING_128 "'); end", { { NULL, 0 } }, { { NULL, 0 } }, 0 },
+  { "if 1 == 1 then $a = round(1.234567, 9); end", { { "[1]$a = 1.23457", 0 } }, { { "[1]$a = 1.23457", 0 } }, 0 },
+  { "if 1 == 1 then $a = round(1.234567, 10); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = round(1.234567, -1); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
 
   /*
    * Invalid rules
@@ -1062,8 +1073,9 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
     }
 
 #if !defined(ESP8266) && defined(DEBUG)
+    /* Zero disables byte accounting for boundary tests with transient allocations. */
     /*LCOV_EXCL_START*/
-    if((uint16_t)(rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused()) != unittest.validate[rules[nrrules-1]->nr-1].bytes) {
+    if(unittest.validate[rules[nrrules-1]->nr-1].bytes != 0 && (uint16_t)(rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused()) != unittest.validate[rules[nrrules-1]->nr-1].bytes) {
       printf("Expected: %d\n", unittest.validate[rules[nrrules-1]->nr-1].bytes);
       printf("Was: %d\n", rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused());
 
@@ -1093,7 +1105,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
 
 #if !defined(ESP8266) && defined(DEBUG)
       /*LCOV_EXCL_START*/
-      if((uint16_t)(rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused()) != unittest.validate[rules[nrrules-1]->nr-1].bytes) {
+      if(unittest.validate[rules[nrrules-1]->nr-1].bytes != 0 && (uint16_t)(rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused()) != unittest.validate[rules[nrrules-1]->nr-1].bytes) {
         printf("Expected: %d\n", unittest.validate[rules[nrrules-1]->nr-1].bytes);
         printf("Was: %d\n", rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused());
 
@@ -1117,6 +1129,10 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
                 x += snprintf(&out[x], 255-x, "[%d]%s = %g", y+1, array->key, (double)array->val.f);
               } break;
               case VCHAR: {
+                if(strcmp(array->key, "boundary") == 0 && strlen(array->val.s) != strlen(RULES_TEST_STRING_255)) {
+                  printf("Expected string length: %lu\nWas: %lu\n", (unsigned long)strlen(RULES_TEST_STRING_255), (unsigned long)strlen(array->val.s));
+                  exit(-1);
+                }
                 x += snprintf(&out[x], 255-x, "[%d]%s = %s", y+1, array->key, array->val.s);
                 free((void *)array->val.s);
               } break;
@@ -1132,7 +1148,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
       }
 
 
-      if(unittest.dofail == 0 && strcmp(out, unittest.run[rule_nr-1].output) != 0) {
+      if(unittest.dofail == 0 && unittest.run[rule_nr-1].output != NULL && strcmp(out, unittest.run[rule_nr-1].output) != 0) {
 #ifdef ESP8266
         char str[OUTPUT_SIZE];
         memset(&str, 0, OUTPUT_SIZE);

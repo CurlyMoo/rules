@@ -22,24 +22,57 @@
 #include "../rules.h"
 
 int8_t rule_function_print_callback(void) {
-  uint16_t len = 0, offset = 0;
-  uint8_t nr = rules_gettop(), y = 0;
+  size_t len = 0, offset = 0;
+  uint8_t nr = rules_gettop();
+  uint16_t y = 0;
 
-  for(y=1;y<=nr;y++) {
+  int invalid_length = 0;
+  for(y=1;y<=nr && !invalid_length;y++) {
+    size_t add = 0;
     switch(rules_type(y)) {
       case VNULL: {
-        len += 4;
+        add = 4;
       } break;
       case VINTEGER: {
-        len += snprintf(NULL, 0, "%d", rules_tointeger(y));
+        int needed = snprintf(NULL, 0, "%d", rules_tointeger(y));
+        if(needed < 0) {
+          invalid_length = 1;
+          break;
+        }
+        add = (size_t)needed;
       } break;
       case VFLOAT: {
-        len += snprintf(NULL, 0, "%g", (double)rules_tofloat(y));
+        int needed = snprintf(NULL, 0, "%g", (double)rules_tofloat(y));
+        if(needed < 0) {
+          invalid_length = 1;
+          break;
+        }
+        add = (size_t)needed;
       } break;
       case VCHAR: {
-        len += strlen(rules_tostring(y));
+        const char *value = rules_tostring(y);
+        if(value == NULL) {
+          invalid_length = 1;
+          break;
+        }
+        add = strlen(value);
       } break;
     }
+    /* Keep room for the terminating NUL in size_t, including 16-bit targets. */
+    if(len >= (size_t)0xFFFF || add > (size_t)0xFFFE - len) {
+      invalid_length = 1;
+    } else {
+      len += add;
+    }
+  }
+
+  if(invalid_length) {
+    logprintf_P(F("ERROR: print output length is invalid or too long"));
+    while(nr > 0) {
+      rules_remove(nr--);
+    }
+
+    return -1;
   }
 
   if(len > 0) {
@@ -53,20 +86,52 @@ int8_t rule_function_print_callback(void) {
     for(y=1;y<=nr;y++) {
       switch(rules_type(y)) {
         case VNULL: {
-          offset += snprintf(&out[offset], len-offset, "NULL");
+          int written = snprintf(&out[offset], len-offset, "NULL");
+          if(written < 0 || (size_t)written >= len-offset) {
+            FREE(out);
+            while(nr > 0) {
+              rules_remove(nr--);
+            }
+            return -1;
+          }
+          offset += (size_t)written;
         } break;
         case VINTEGER: {
-          offset += snprintf(&out[offset], len-offset, "%d", rules_tointeger(y));
+          int written = snprintf(&out[offset], len-offset, "%d", rules_tointeger(y));
+          if(written < 0 || (size_t)written >= len-offset) {
+            FREE(out);
+            while(nr > 0) {
+              rules_remove(nr--);
+            }
+            return -1;
+          }
+          offset += (size_t)written;
         } break;
         case VFLOAT: {
-          offset += snprintf(&out[offset], len-offset, "%g", (double)rules_tofloat(y));
+          int written = snprintf(&out[offset], len-offset, "%g", (double)rules_tofloat(y));
+          if(written < 0 || (size_t)written >= len-offset) {
+            FREE(out);
+            while(nr > 0) {
+              rules_remove(nr--);
+            }
+            return -1;
+          }
+          offset += (size_t)written;
         } break;
         case VCHAR: {
-          offset += snprintf(&out[offset], len-offset, "%s", rules_tostring(y));
+          int written = snprintf(&out[offset], len-offset, "%s", rules_tostring(y));
+          if(written < 0 || (size_t)written >= len-offset) {
+            FREE(out);
+            while(nr > 0) {
+              rules_remove(nr--);
+            }
+            return -1;
+          }
+          offset += (size_t)written;
         } break;
       }
     }
-    logprintf(out);
+    logprintln(out);
     FREE(out);
   }
 

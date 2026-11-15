@@ -23,7 +23,8 @@
 int8_t rule_function_coalesce_callback(void) {
   float x = 0, z = 0;
   const char *a = NULL;
-  uint8_t nr = rules_gettop(), loop = 1, y = 0;
+  uint8_t nr = rules_gettop(), loop = 1;
+  uint16_t y = 0;
 
   for(y=1;y<=nr && loop == 1;y++) {
     switch(rules_type(y)) {

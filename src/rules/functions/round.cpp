@@ -23,15 +23,26 @@
 
 int8_t rule_function_round_callback(void) {
   float x = 0, z = 0;
-  uint8_t dec = 0;
+  int32_t dec = 0;
   uint8_t nr = rules_gettop(), y = nr;
 
   if(nr > 2) {
+    while(nr > 0) {
+      rules_remove(nr--);
+    }
     return -1;
   } else if(nr == 2) {
     switch(rules_type(nr)) {
       case VINTEGER: {
         dec = rules_tointeger(nr);
+        if(dec < 0 || dec > 9) {
+          logprintf_P(F("ERROR: round precision must be between 0 and 9"));
+          while(nr > 0) {
+            rules_remove(nr--);
+          }
+          rules_pushnil();
+          return -1;
+        }
       } break;
       default: {
         logprintf_P(F("ERROR: round 2nd argument can only be an integer"));
@@ -75,7 +86,12 @@ int8_t rule_function_round_callback(void) {
     rules_pushinteger(roundf(x));
   } else {
     if(y == 2) {
-      uint8_t size = snprintf(NULL, 0, "%.*f", dec, (double)x)+1;
+      int needed = snprintf(NULL, 0, "%.*f", dec, (double)x);
+      if(needed < 0) {
+        rules_pushnil();
+        return -1;
+      }
+      size_t size = (size_t)needed + 1;
       char *buf = (char *)MALLOC(size);
       if(buf == NULL) {
         OUT_OF_MEMORY
