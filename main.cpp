@@ -600,6 +600,11 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $a = round(1.234567, 10); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if 1 == 1 then $a = round(1.234567, -1); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
 
+  { "if 1 == 1 then $a = 1;end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
+  { "if 1 == 1 then $a = NULL; end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
+  { "if (1 == 1) then $a = 1; end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
+  { "if ( 12 == 12 ) then $a = 1; end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
+  { "on foo then if(1 == 1) then $a = 1; end end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
   /*
    * Invalid rules
    */
@@ -618,6 +623,14 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $a = 1; end els", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if 1 == 1 th", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if 1 == 1 then $a = nul", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  /*
+   * Tokens are written over the rule text; a number right after `if(` at the
+   * start of a rule used to overwrite its own first digit (the condition
+   * silently compared 0 == 1)
+   */
+  { "if(1 == 1) then $a = 1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if(12 == 12) then $a = 1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if(1234 == 1234) then $a = 1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "", { { NULL, 0 } }, { { NULL, 0 } }, 1 },
   { "foo", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "foo(", { { NULL, 0 } }, { { NULL, 0 } }, -1 },

@@ -788,6 +788,19 @@ static int8_t rule_prepare(char **text,
       uint16_t newlen = 0;
       lexer_parse_number(&(*text)[pos], *len-pos, &newlen);
 
+      /*
+       * The tokens are written over the rule text. A number is stored as
+       * one token byte plus its digits, one byte more than the text it
+       * replaces, so the token write position must be behind the read
+       * position. Without any whitespace in front (a rule starting with
+       * `if(1 == 1)`) the token overwrites the first digit and the number
+       * silently becomes a different value.
+       */
+      if(tpos >= pos) {
+        logprintf_P(F("ERROR: Missing whitespace in front of '%.5s', for example after 'if'"), &(*text)[pos]);
+        return -1;
+      }
+
 #if defined(DEBUG)
       assert(pos + newlen <= *len);
 #endif
@@ -908,6 +921,26 @@ static int8_t rule_prepare(char **text,
           }
         }
       }
+      /*
+       * Tokens are written in place over the text that is being parsed. A
+       * number takes one byte more than its source text (a type byte), which
+       * is only available when whitespace was skipped before it. Without that
+       * byte the type byte overwrites the first digit and the next character
+       * of the rule, so `if(1 == 1)` silently became `if(0 == 1)`.
+       */
+      {
+        uint16_t outlen = (newlen < 4) ? newlen+1 : 5;
+        if(tpos + outlen > pos + newlen) {
+          setval((*text)[pos+newlen], tmp);
+          if((*len - pos) > 5) {
+            logprintf_P(F("ERROR: a space is required before the number at '%.5s...'"), &(*text)[pos]);
+          } else {
+            logprintf_P(F("ERROR: a space is required before the number at '%.5s'"), &(*text)[pos]);
+          }
+          return -1;
+        }
+      }
+
       nrtokens++;
       if(newlen < 4) {
         switch(newlen) {
@@ -1352,6 +1385,11 @@ static int8_t rule_prepare(char **text,
         {
           uint16_t len = pos - s;
 
+          if(tpos >= s) {
+            logprintf_P(F("ERROR: Missing whitespace in front of '%.5s'"), &(*text)[s]);
+            FREE(cpy);
+            return -1;
+          }
           setval((*text)[tpos], TEVENT); tpos++;
           uint16_t a = 0;
           for(a=0;a<len;a++) {
