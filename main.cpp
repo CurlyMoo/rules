@@ -939,6 +939,37 @@ static int8_t event_cb(struct rules_t *obj, char *name) {
   return 1;
 }
 
+/*
+ * Release builds have no assert() on the sizes the parser predicted. Every
+ * region of a rule has to be filled within the size that was reserved for it,
+ * otherwise the parser wrote into the memory behind it (the next region of the
+ * pool or the text of the next rule) without any error.
+ */
+static void check_rule_bounds(struct rules_t *rule, struct pbuf *mem) {
+  if(rule == NULL) {
+    return;
+  }
+  /*
+   * bufsize of the heap is a high water mark, not the reserved size. The
+   * rule that was loaded last ends where the used part of the mempool ends,
+   * which is also where its heap has to end (the shared stack is placed behind it).
+   */
+  int heap_overrun = 0;
+  if(rule->heap != NULL && mem != NULL) {
+    unsigned char *start = (unsigned char *)mem->payload;
+    unsigned char *heap_end = rule->heap->buffer + getval(rule->heap->nrbytes);
+    if(rule->heap->buffer >= start && rule->heap->buffer < start + mem->tot_len) {
+      heap_overrun = (heap_end > start + mem->len);
+    }
+  }
+  if(getval(rule->bc.nrbytes) > getval(rule->bc.bufsize) || heap_overrun) {
+    fprintf(stderr, "rule #%d overran its memory: bytecode %d/%d, heap used %d%s\n", getval(rule->nr),
+      getval(rule->bc.nrbytes), getval(rule->bc.bufsize),
+      (rule->heap != NULL) ? getval(rule->heap->nrbytes) : 0, heap_overrun ? " (behind the reserved heap)" : "");
+    exit(-1);
+  }
+}
+
 static void rule_done_cb(struct rules_t *obj) {
   struct varstack_t *table = (struct varstack_t *)obj->userdata;
   int16_t x = 0;
@@ -1053,6 +1084,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
   oldoffset = txtoffset;
 
   while((ret = rule_initialize(&input, &rules, &nrrules, &mem, NULL)) == 0) {
+    check_rule_bounds(rules[nrrules-1], &mem);
     uint16_t size = getval(input.len) - oldoffset;
     uint8_t rule_nr = getval(rules[nrrules-1]->nr);
 
@@ -1339,6 +1371,7 @@ void check_rule_by_name(unsigned char *mempool, uint16_t size) {
 #endif
 
   while((ret = rule_initialize(&input, &rules, &nrrules, &mem, NULL)) == 0) {
+    check_rule_bounds(rules[nrrules-1], &mem);
     FREE(cpytxt);
     input.payload = &mempool[getval(input.len)];
     len = getval(input.tot_len);
@@ -1583,6 +1616,8 @@ int8_t run_two_mempools(struct pbuf *mem) {
 #endif
 
   while((ret = rule_initialize(&input, &rules, &nrrules, mem, NULL)) == 0) {
+    check_rule_bounds(rules[nrrules-1], mem);
+    check_rule_bounds(rules[nrrules-1], mem->next);
     input.payload = &((unsigned char *)mem->payload)[input.len];
   }
 
@@ -1691,6 +1726,7 @@ static void test_stack_limit(const char *rule, uint16_t poolsize, int8_t expect_
 
   int ret = 0, first = 99;
   while((ret = rule_initialize(&input, &rules, &nrrules, &mem, NULL)) == 0) {
+    check_rule_bounds(rules[nrrules-1], &mem);
     input.payload = &pool[getval(input.len)];
   }
   /* ret is 1 when all rules are loaded, -1 when one of them failed */
