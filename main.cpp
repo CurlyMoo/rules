@@ -1652,8 +1652,68 @@ int8_t run_two_mempools(struct pbuf *mem) {
   return ret;
 }
 
-
 #if !defined(ESP8266) && !defined(ESP32)
+/*
+ * The VM stack grows in the free part of the mempool. A valid rule with many
+ * function arguments used to overwrite the text of the rules behind it
+ * (silently dropping them) or write past the end of the pool. The pool is
+ * allocated with its exact size so AddressSanitizer reports a write behind it.
+ */
+static void test_stack_limit(const char *rule, uint16_t poolsize, int8_t expect_first, uint8_t expect_nr) {
+  memset(&rule_options, 0, sizeof(struct rule_options_t));
+  rule_options.is_variable_cb = is_variable;
+  rule_options.is_event_cb = is_event;
+  rule_options.done_cb = rule_done_cb;
+  rule_options.vm_value_set = vm_value_set;
+  rule_options.vm_value_get = vm_value_get;
+  rule_options.event_cb = event_cb;
+
+  int len = strlen(rule);
+  unsigned char *pool = (unsigned char *)MALLOC(poolsize);
+  if(pool == NULL) {
+    OUT_OF_MEMORY
+  }
+  memset(pool, 0, poolsize);
+  MMU_SEC_HEAP = &pool[poolsize-1];
+
+  struct pbuf mem, input;
+  memset(&mem, 0, sizeof(struct pbuf));
+  memset(&input, 0, sizeof(struct pbuf));
+  mem.payload = pool;
+  mem.len = 0;
+  mem.tot_len = poolsize;
+
+  uint16_t txtoffset = alignedbuffer(poolsize-len-5);
+  memcpy(&pool[txtoffset], rule, len);
+  input.payload = &pool[txtoffset];
+  input.len = txtoffset;
+  input.tot_len = len;
+
+  int ret = 0, first = 99;
+  while((ret = rule_initialize(&input, &rules, &nrrules, &mem, NULL)) == 0) {
+    input.payload = &pool[getval(input.len)];
+  }
+  /* ret is 1 when all rules are loaded, -1 when one of them failed */
+  first = ret;
+
+  for(uint8_t y=0;y<nrrules;y++) {
+    struct varstack_t *table = (struct varstack_t *)rules[y]->userdata;
+    if(table != NULL) {
+      FREE(table->array);
+      FREE(table);
+      rules[y]->userdata = NULL;
+    }
+  }
+  uint8_t nr = nrrules;
+  rules_gc(&rules, &nrrules);
+  FREE(pool);
+
+  if(first != expect_first || nr != expect_nr) {
+    fprintf(stderr, "stack limit test failed: ret=%d (expected %d) rules=%d (expected %d)\n", first, expect_first, nr, expect_nr);
+    exit(-1);
+  }
+}
+
 static int test_varstack_rollback_edge_case(void) {
   struct rules_t **test_rules = NULL;
   uint8_t test_nrrules = 0;
@@ -1832,6 +1892,17 @@ int main(int argc, char **argv) {
   for(i=0;i<nrtests;i++) {
     memset(mempool, 0, MEMPOOL_SIZE*2);
     run_test(&i, &mempool[0], MEMPOOL_SIZE);
+  }
+
+  {
+    /* 60 arguments need 244 bytes of stack, the second rule must survive or the first must fail loudly */
+    const char *many = "if 1 == 1 then $a = max(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6); end on foo then $b = 7; end";
+    char rule[512];
+    snprintf(rule, sizeof(rule), "%s", many);
+    /* Enough room: both rules are loaded */
+    test_stack_limit(rule, 2000, 1, 2);
+    /* Not enough room for the stack: the first rule fails with an error, nothing is written outside the pool */
+    test_stack_limit(rule, 900, -1, 1);
   }
 
   memset(mempool, 0, MEMPOOL_SIZE*2);

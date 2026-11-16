@@ -210,6 +210,14 @@ typedef struct rule_timer_t {
 
 static struct rule_stack_t *varstack = NULL;
 static struct rule_stack_t *stack = NULL;
+/*
+ * The VM stack is not reserved in the mempool, it grows into the free memory
+ * behind the heap. stack_capacity is the number of bytes that are really
+ * available (up to the end of the pool or the rules that are still to be
+ * parsed). A push beyond it sets stack_overflow instead of writing.
+ */
+static uint16_t stack_capacity = 0xFFFF;
+static uint8_t stack_overflow = 0;
 static struct rule_timer_t timestamp;
 
 static uint8_t group = 1;
@@ -1488,6 +1496,11 @@ static uint32_t vm_stack_push(uint16_t pos, unsigned char *in) {
   uint16_t size = 0, ret = 0;
 
   ret = getval(stack->nrbytes);
+
+  if((uint32_t)ret + rule_max_var_bytes() > stack_capacity) {
+    stack_overflow = 1;
+    return ret;
+  }
 
   type = gettype(in[0]);
 
@@ -4421,6 +4434,13 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
 
 /*****************/
   BEGIN:
+    if(stack_overflow == 1) {
+      stack_overflow = 0;
+      logprintf_P(F("ERROR: stack overflow, the rule needs more stack than the memory pool has left"));
+      memset(stack->buffer, 0, getval(stack->bufsize));
+      setval(stack->nrbytes, 4);
+      return -1;
+    }
     uint8_t type = gettype(obj->bc.buffer[pos]);
 #ifdef DEBUG
     printf("rule #%d, pos: %lu, op_id: %d, op: %s\n", obj->nr, pos/sizeof(struct vm_top_t), type, op_names[type].name);
@@ -5166,6 +5186,9 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
   }
 
   STEP_RET: {
+    if(stack_overflow == 1) {
+      goto BEGIN;
+    }
     if(rule_options.done_cb != NULL) {
       rule_options.done_cb(obj);
     }
@@ -5396,6 +5419,8 @@ void rules_gc(struct rules_t ***rules, uint8_t *nrrules) {
     stack->bufsize = 0;
     stack->nrbytes = 0;
     stack = NULL;
+    stack_capacity = 0xFFFF;
+    stack_overflow = 0;
   }
 
   varstack = NULL;
@@ -5594,6 +5619,27 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     mempool->len += heapsize+sizeof(struct rule_stack_t);
 
     stack = (struct rule_stack_t *)&((unsigned char *)mempool->payload)[mempool->len];
+    {
+      /*
+       * The stack lives in the free part of the pool, behind this rule. Stop
+       * before the end of the pool and before the text of the rules that are
+       * still to be parsed when that text is located in this pool.
+       */
+      uint32_t off = (uint32_t)mempool->len + sizeof(struct rule_stack_t);
+      uint32_t end = mempool->tot_len;
+      char *a = (char *)input->payload, *b = (char *)mempool->payload;
+      if(&a[0] >= &b[0] && &a[0] <= &b[mempool->tot_len] && getval(input->tot_len) > newlen) {
+        uint32_t next = (uint32_t)getval(input->len) + newlen;
+        if(next < end) {
+          end = next;
+        }
+      }
+      stack_capacity = (end > off) ? (uint16_t)MIN(end - off, 0xFFFFU) : 0;
+      stack_overflow = 0;
+      if(max_varstack_size > stack_capacity) {
+        max_varstack_size = stack_capacity;
+      }
+    }
     setval(stack->bufsize, max_varstack_size);
     setval(stack->nrbytes, 4);
     stack->buffer = &((unsigned char *)mempool->payload)[mempool->len+sizeof(struct rule_stack_t)];
