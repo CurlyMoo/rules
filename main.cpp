@@ -970,6 +970,55 @@ static void check_rule_bounds(struct rules_t *rule, struct pbuf *mem) {
   }
 }
 
+/*
+ * The free part of the mempool is pre-filled with a canary. The shared VM stack
+ * lives behind the used part of the pool and may only grow up to its (limited)
+ * high water mark. Anything written beyond that, below the text of the rules
+ * that was placed at the end of the pool, is silent corruption that no sanitizer sees,
+ * because it all happens inside one allocation.
+ */
+#define POOL_CANARY 0xA5
+#define POOL_CANARY32 0xA5A5A5A5UL
+
+/*
+ * On the ESP8266 the mempool can live in the second heap (IRAM), which only
+ * allows 32 bit accesses unless the non32xfer handler is active. That is why
+ * the pool is filled and checked per word, never per byte (so no memset and
+ * no *p). A last, partly used word before textstart is not checked.
+ */
+static void fill_pool_canary(unsigned char *pool, uint16_t len) {
+  uint32_t *p = (uint32_t *)pool;
+  uint16_t i = 0;
+  for(i=0;i<len/4;i++) {
+    p[i] = POOL_CANARY32;
+  }
+}
+
+static void check_pool_canary(unsigned char *pool, struct pbuf *mem, uint16_t textstart, unsigned char **hw) {
+  struct rule_stack_t *st = (struct rule_stack_t *)&pool[mem->len];
+  unsigned char *end = (unsigned char *)st->buffer + getval(st->bufsize);
+  unsigned char *limit = &pool[textstart];
+  if(end > *hw) {
+    *hw = end;
+  }
+  /* Whole words after the high water mark, a partly used word is skipped */
+  uint32_t *p = (uint32_t *)(((uintptr_t)*hw + 3) & ~(uintptr_t)3);
+  for(;(unsigned char *)(p+1)<=limit;p++) {
+    if(*p != POOL_CANARY32) {
+      /*LCOV_EXCL_START*/
+#ifdef ESP8266
+      Serial.printf("mempool corrupted at offset %d: stack high water mark ends at %d, the rule text starts at %d\n",
+        (int)((unsigned char *)p-pool), (int)(*hw-pool), (int)(limit-pool));
+#else
+      fprintf(stderr, "mempool corrupted at offset %d: stack high water mark ends at %d, the rule text starts at %d\n",
+        (int)((unsigned char *)p-pool), (int)(*hw-pool), (int)(limit-pool));
+#endif
+      exit(-1);
+      /*LCOV_EXCL_STOP*/
+    }
+  }
+}
+
 static void rule_done_cb(struct rules_t *obj) {
   struct varstack_t *table = (struct varstack_t *)obj->userdata;
   int16_t x = 0;
@@ -1082,6 +1131,9 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
   }
 #endif
   oldoffset = txtoffset;
+
+  fill_pool_canary(mempool, txtoffset);
+  unsigned char *canary_hw = mempool;
 
   while((ret = rule_initialize(&input, &rules, &nrrules, &mem, NULL)) == 0) {
     check_rule_bounds(rules[nrrules-1], &mem);
@@ -1235,6 +1287,8 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
       fflush(stdout);
 
     }
+
+    check_pool_canary(mempool, &mem, txtoffset, &canary_hw);
 
     FREE(cpytxt);
     input.payload = &mempool[getval(input.len)];
