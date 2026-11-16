@@ -1950,7 +1950,7 @@ static int test_callback_failure_stack(void) {
   return failed;
 }
 
-int main(int argc, char **argv) {
+int main(void) {
   int nrtests = sizeof(unittests)/sizeof(unittests[0]), i = 0;
 
   unsigned char *mempool = (unsigned char *)MALLOC(MEMPOOL_SIZE*2);
