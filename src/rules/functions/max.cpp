@@ -41,6 +41,12 @@ int8_t rule_function_max_callback(void) {
         y = rules_tofloat(nr);
       } break;
       case VNULL: {
+        /*
+         * NULL is not a number: ignore it, instead of reusing the
+         * value of a previous argument (or 0) as before.
+         */
+        rules_remove(nr--);
+        continue;
       } break;
     }
     rules_remove(nr--);
@@ -50,6 +56,12 @@ int8_t rule_function_max_callback(void) {
     } else {
       x = MAX(x, y);
     }
+  }
+
+  if(a == 0) {
+    /* Only NULL arguments */
+    rules_pushnil();
+    return 0;
   }
 
   if(modff(x, &z) == 0) {

@@ -605,6 +605,15 @@ bar", 127 } }, 0 }, // Newline
   { "if (1 == 1) then $a = 1; end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
   { "if ( 12 == 12 ) then $a = 1; end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
   { "on foo then if(1 == 1) then $a = 1; end end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
+  /* NULL arguments are ignored by max / min, all NULL gives NULL */
+  { "if 1 == 1 then $a = min(5, NULL); end", { { "[1]$a = 5", 0 } }, { { "[1]$a = 5", 0 } }, 0 },
+  { "if 1 == 1 then $a = min(NULL, 5); end", { { "[1]$a = 5", 0 } }, { { "[1]$a = 5", 0 } }, 0 },
+  { "if 1 == 1 then $a = max(0 - 5, NULL); end", { { "[1]$a = -5", 0 } }, { { "[1]$a = -5", 0 } }, 0 },
+  { "if 1 == 1 then $a = max(NULL, 0 - 5); end", { { "[1]$a = -5", 0 } }, { { "[1]$a = -5", 0 } }, 0 },
+  { "if 1 == 1 then $a = max(NULL, NULL); end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
+  { "if 1 == 1 then $a = min(NULL); end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
+  { "if 1 == 1 then $a = coalesce(NULL, NULL); end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
+
   /*
    * Invalid rules
    */

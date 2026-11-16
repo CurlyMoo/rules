@@ -48,7 +48,10 @@ int8_t rule_function_coalesce_callback(void) {
     rules_remove(nr--);
   }
 
-  if(a != NULL) {
+  if(loop == 1) {
+    /* Only NULL arguments */
+    rules_pushnil();
+  } else if(a != NULL) {
 #ifdef DEBUG
       printf("\tcoalesce = %s\n", a);
 #endif
