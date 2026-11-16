@@ -809,6 +809,10 @@ The rule library will automatically detect if the memory is located in the 1st o
 
 The rules, heap, and stack are all placed on the mempool. The heaps are rule specific whereas the regular stack is shared across all rules. The rule struct and the special global variable stack is placed in regular memory. Just as the timestamp used for benchmarking the rule parsing and execution.
 
+The regular stack is shared across all rules and is not reserved in advance. It is placed directly behind the most recently loaded rule, in the free part of the mempool, and grows when a rule needs it. Its size can't be predicted, because callbacks (`vm_value_get`, `vm_value_set`, `event_cb` and your own functions) may push any number of values with the `rules_push*` functions. The stack therefore has a hard upper limit: the end of the mempool it is placed in, or, when the text of the rules that still have to be parsed is located in that same mempool, the start of that text.
+
+A push beyond that limit is not written. The rule is stopped with `ERROR: stack overflow, the rule needs more stack than the memory pool has left`, and `rule_run` returns `-1`. Because `rule_initialize` runs a rule once after parsing it, a rule that needs too much stack fails while loading, in which case `rule_initialize` returns `-1` and the remaining rules are not loaded. Every rule that is loaded takes bytecode and heap from the mempool, which leaves less room for the stack. Keep room in the mempool next to the bytecode and the heap. A rule needs, in bytes, 4 + 4 * the number of values that are on the stack at the same time, which is mostly the largest number of arguments of a single function call (a variable that is used as an argument briefly needs one extra value).
+
 The slots in global variable stack on it's own point to regularly allocated string. So, if a string changes in size, the stack doesn't need reallocation, but only memory wherein the string resides. This is done to mimimize the memory allocations and therefor fragmentation.
 
 ### Free registry slots
