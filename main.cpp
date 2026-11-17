@@ -745,6 +745,7 @@ bar", 127 } }, 0 }, // Newline
   { "", { { NULL, 0 } }, { { NULL, 0 } }, 1 },
   { "foo", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "foo(", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "1 == 1", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "on foo do", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if foo then", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
@@ -1032,6 +1033,10 @@ static int8_t vm_value_get(struct rules_t *obj) {
 static int8_t event_cb(struct rules_t *obj, char *name) {
   int8_t nr = rule_by_name(rules, nrrules, name);
   if(nr == -1) {
+    return -1;
+  }
+
+  if(nr+1 == (int8_t)obj->nr) {
     return -1;
   }
 
