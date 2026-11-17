@@ -496,7 +496,7 @@ A function call like `foo()` and an `on` block is tokenized as `TEVENT`. So you 
 static int8_t event_cb(struct rules_t *obj, char *name);
 ```
 
-The `event_cb` function is used to find the rule being called by another rule. A special helper function `rule_by_name` can be used to locate the rule to be called. The rule library will do the rest. The `go` field of the `ctx` struct is a pointer to the to be called rule. The `ret` field is a pointer to the rule where the called rule was called from.
+The `event_cb` function is used to find the rule being called by another rule. A special helper function `rule_by_name` can be used to locate the rule to be called. The rule library will do the rest. The callback only sets the `go` field of the `ctx` struct to the to be called rule. The library itself links the called rule back to its caller (the `ret` field) and rejects calls to a rule that is already being executed (direct or mutual recursion), so the callback should not touch `ret`.
 
 ```c
 static int8_t event_cb(struct rules_t *obj, char *name) {
@@ -506,7 +506,6 @@ static int8_t event_cb(struct rules_t *obj, char *name) {
   }
 
   obj->ctx.go = rules[nr];
-  rules[nr]->ctx.ret = obj;
 
   return 1;
 }

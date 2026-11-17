@@ -592,6 +592,11 @@ bar", 127 } }, 0 }, // Newline
   { "on foo then $a = 10; $b = 20; $c = $a / $b; $d = 30; if $e == NULL then $d = 40; end end", { { "[1]$a = 10[1]$b = 20[1]$c = 0.5[1]$d = 40", 251 } }, { { "[1]$a = 10[1]$b = 20[1]$c = 0.5[1]$d = 30", 0 } }, 0 },
   { "on foo then max(1, 2); end on timer=1 then if $a > 0 then foo(); end max(1, 2); end", { { "", 108 }, { "", 219 } }, { { "", 167  }, { "", 151 } }, 0 },
   { "if 1 == 1 then if 2 == 2 then foo(1); else foo(2); end end on foo($b) then $a = $b; end ", { { "", 156 }, { "[2]$b = NULL[2]$a = NULL", 194 } }, { { "", 167  }, { "[2]$b = NULL[2]$a = NULL", 151 } }, 0 },
+  { "on foo then foo(); end", { { "", 108 } }, { { "", 108 } }, 0 },
+  { "on foo then bar(); end on bar then foo(); end if 1 == 1 then foo(); end", { { "", 112 }, { "", 152 }, { "", 208 } }, { { "", 0 }, { "", 0 }, { "", 0 } }, 0 },
+  { "on foo then bar(); end on bar then sub1(); end on sub1 then foo(); end", { { "", 112 }, { "", 173 }, { "", 213 } }, { { "", 0 }, { "", 0 }, { "", 0 } }, 0 },
+  { "on bar then $a = 1; end on foo then bar(); bar(); end if 1 == 1 then foo(); end", { { "[1]$a = 1", 111 }, { "[1]$a = 1", 179 }, { "[1]$a = 1", 227 } }, { { "[1]$a = 1", 0 }, { "[1]$a = 1", 0 }, { "[1]$a = 1", 0 } }, 0 },
+
   /* Boundary regressions for print/concat and round precision.
    * A zero byte expectation skips DEBUG memory accounting for these cases. */
   { "if 1 == 1 then print('" RULES_TEST_STRING_127 "', '" RULES_TEST_STRING_128 "'); $after = 7; end", { { "[1]$after = 7", 0 } }, { { "[1]$after = 7", 0 } }, 0 },
@@ -981,7 +986,6 @@ static int8_t event_cb(struct rules_t *obj, char *name) {
   }
 
   obj->ctx.go = rules[nr];
-  rules[nr]->ctx.ret = obj;
 
   return 1;
 }

@@ -5265,15 +5265,43 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       }
     } else {
       struct vm_vchar_t *var = (struct vm_vchar_t *)&varstack->buffer[b*sizeof(struct vm_vchar_t)];
+      int8_t cbret = rule_options.event_cb(obj, var->value);
+      if(cbret == 1) {
+        /*
+         * The callback only tells us which rule to call (ctx.go). We link the
+         * called rule to its caller (ctx.ret) ourselves, but only after
+         * checking that the called rule isn't already part of the active call
+         * chain. That makes direct (foo -> foo) and mutual (foo -> bar -> foo)
+         * recursion impossible, instead of a hang. The chain length is bounded
+         * as an extra safety net.
+         */
+        struct rules_t *target = obj->ctx.go;
+        uint16_t depth = 0;
+        if(target != NULL) {
+          for(struct rules_t *c = obj; c != NULL; c = c->ctx.ret) {
+            if(c == target || depth >= UINT8_MAX) {
+              logprintf_P(F("ERROR: Recursive rule call"));
+              target = NULL;
+              break;
+            }
+            depth++;
+          }
+        }
+        if(target == NULL) {
+          obj->ctx.go = NULL;
+          cbret = -1;
+        }
+      }
 
-      if(rule_options.event_cb(obj, var->value) == 1) {
+      if(cbret == 1) {
         setval(obj->cont, pos+sizeof(struct vm_top_t));
 
+        obj->ctx.go->ctx.ret = obj;
         obj = obj->ctx.go;
         pos = 0;
 
 #ifdef DEBUG
-      printf("\n");
+        printf("\n");
 #endif
 
         goto BEGIN;
