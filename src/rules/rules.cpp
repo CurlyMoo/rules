@@ -3240,14 +3240,35 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   go = type;
 
   {
+    /*
+     * A rule must be closed by an `end` and can never have more `end`s than
+     * there are `on` (at the start of a rule; elsewhere an event is a call)
+     * and `if` statements, and every one of them needs its own `end`.
+     */
+    int16_t blocks = 0;
+    uint8_t prev = TEOF;
     while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
-      if(type == TVAR) {
-        varstack_add(text, start+1, len, 1);
-      } else if(type == TEVENT) {
-        varstack_add(text, start+1, len, 1);
+      if((type == TEVENT && pos == 0) || type == TIF) {
+        blocks++;
+      } else if(type == TEND) {
+        blocks--;
       }
+      if(blocks < 0 || (type == TEOF && (prev != TEND || blocks != 0))) {
+        logprintf_P(F("ERROR: Unbalanced or missing 'end' statement"));
+        return -1;
+      }
+      prev = type;
       pos++;
     }
+  }
+
+  /* Only commit variable names after the structural validation succeeds. */
+  pos = 0;
+  while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
+    if(type == TVAR || type == TEVENT) {
+      varstack_add(text, start+1, len, 1);
+    }
+    pos++;
   }
   pos = 0;
 
@@ -3425,6 +3446,40 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
           return -1;
           /* LCOV_EXCL_STOP*/
+        }
+
+        /*
+         * An `if` or `else if` must be followed by a condition
+         */
+        if(type == TIF || type == TELSEIF) {
+          uint8_t next = 0;
+          uint16_t nstart = 0, nlen = 0;
+          if(lexer_peek(text, pos+1, &next, &nstart, &nlen) < 0) {
+            /* LCOV_EXCL_START*/
+            logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+            return -1;
+            /* LCOV_EXCL_STOP*/
+          }
+          switch(next) {
+            case TNUMBER1:
+            case TNUMBER2:
+            case TNUMBER3:
+            case TSTRING:
+            case TVAR:
+            case TFUNCTION:
+            case TEVENT:
+            case LPAREN:
+            case VPTR:
+            case VCHAR:
+            case VINTEGER:
+            case VFLOAT:
+            case VNULL: {
+            } break;
+            default: {
+              logprintf_P(F("ERROR: Expected a condition after 'if'"));
+              return -1;
+            } break;
+          }
         }
 
         switch(type) {
@@ -3839,6 +3894,33 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
       } break;
       case TASSIGN: {
+        /*
+         * An assignment needs a value: `$a = ;` is invalid
+         */
+        {
+          uint8_t a = 0, b = 0;
+          uint16_t astart = 0, alen = 0;
+          uint16_t apos = pos;
+          if(lexer_peek(text, apos, &a, &astart, &alen) >= 0 && a != TASSIGN) {
+            apos++;
+          }
+          if(lexer_peek(text, apos, &a, &astart, &alen) >= 0 && a == TASSIGN &&
+             lexer_peek(text, apos+1, &b, &astart, &alen) >= 0) {
+            switch(b) {
+              case TSEMICOLON:
+              case TEND:
+              case TEOF:
+              case TTHEN:
+              case TELSE:
+              case TELSEIF:
+              case TIF: {
+                logprintf_P(F("ERROR: Expected a value after '='"));
+                return -1;
+              } break;
+              default: break;
+            }
+          }
+        }
         uint16_t tmp = pos;
         paren[0] = getval(obj->bc.nrbytes);
         int32_t pos1 = bc_whatfirst(text, pos, TSEMICOLON);

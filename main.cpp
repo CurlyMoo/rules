@@ -579,7 +579,7 @@ bar", 127 } }, 0 }, // Newline
   { "on foo then $a = 1; end if 3 == 3 then foo(); elseif 1 == 1 then $a = 1; end", { { "[1]$a = 1", 111 }, { "[1]$a = 1[2]$a = 1", 187 } }, { { "[1]$a = 1", 147 }, { "[1]$a = 1", 147 } }, 0 },
   { "on foo then $a = 1; end if 3 == 3 then $a = 'foo'; end", { { "[1]$a = 1", 111 }, { "[2]$a = foo", 163 } }, { { "[1]$a = 1", 111 }, { "[2]$a = foo", 202 } }, 0 },
   { "if 1 == 1 then $a = 1; $b = 2; $aa = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.1; $bb = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.2; $cc = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.3; $dd = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.4; $dd = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.5; $ee = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.6; $ff = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.7; $ff = round($a / (($b * 230) + 50) * 10) / 10; $b = 2.8; $gg = round($a / (($b * 230) + 50) * 10) / 10; end", { "[1]$a = 1[1]$b = 2.8[1]$aa = 0[1]$bb = 0[1]$cc = 0[1]$dd = 0[1]$ee = 0[1]$ff = 0[1]$gg = 0", 710 }, { "[1]$a = 1[1]$b = 2.8[1]$aa = 0[1]$bb = 0[1]$cc = 0[1]$dd = 0[1]$ee = 0[1]$ff = 0[1]$gg = 0", 710 }, 0 },
-  { "on foo then coalesce(10, 5); $a = 1; $b = 2; if $c == 12 && $d == 0 then $e = 1; end", { "[1]$a = 1[1]$b = 2[1]$e = 1", 263 }, { "[1]$a = 1[1]$b = 2", 263 }, 0 },
+  { "on foo then coalesce(10, 5); $a = 1; $b = 2; if $c == 12 && $d == 0 then $e = 1; end end", { "[1]$a = 1[1]$b = 2[1]$e = 1", 263 }, { "[1]$a = 1[1]$b = 2", 263 }, 0 },
   { "on foo($a, $b) then print($a); $b = 1; end", { "[1]$a = NULL[1]$b = 1", 158 }, { "[1]$a = NULL[1]$b = 1", 158 }, 0 },
   { "on foo then print($a); $b = 1; end", { "[1]$b = 1", 150 }, { "[1]$b = 1", 150 }, 0 },
   { "on sub2($a) then print($a); $b = $a; end if 1 == 1 then print($a); sub2(2); end", { { "[1]$a = NULL[1]$b = NULL", 159 }, { "[1]$a = 2[1]$b = 2", 211 } }, { { "[1]$a = NULL[1]$b = NULL", 128 },{ "[1]$a = 2[1]$b = 2", 215 } }, 0 },
@@ -669,6 +669,19 @@ bar", 127 } }, 0 }, // Newline
   /*
    * Invalid rules
    */
+  { "if", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "on foo then if 1 == 1 then $a = 1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "on foo then $a = 1; end end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if then", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if == 3 then end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then if end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if;", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 then", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "on fox then if-1 == 1 if then $a1", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "on fio then if 1 == 1if", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if $r== 20 == 2 then $b = ; end", { { NULL, 134 } }, { { NULL, 0 } }, -1 },
   /*
    * Keywords are only keywords when they are not the start of a longer word
    */
