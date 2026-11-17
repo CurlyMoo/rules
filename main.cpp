@@ -1070,6 +1070,12 @@ static void check_pool_canary(unsigned char *pool, struct pbuf *mem, uint16_t te
   }
 }
 
+#ifndef ESP8266
+static uint8_t test_reentrant_guard = 0;
+static uint8_t test_reentrant_pending = 1;
+static int8_t test_reentrant_result = 0;
+#endif
+
 static void rule_done_cb(struct rules_t *obj) {
   struct varstack_t *table = (struct varstack_t *)obj->userdata;
   int16_t x = 0;
@@ -1090,6 +1096,12 @@ static void rule_done_cb(struct rules_t *obj) {
       }
     }
   }
+#ifndef ESP8266
+  if(test_reentrant_guard) {
+    test_reentrant_guard = 0;
+    test_reentrant_result = rule_run(obj, 0);
+  }
+#endif
   return;
 }
 
@@ -1766,7 +1778,20 @@ int8_t run_two_mempools(struct pbuf *mem) {
     clock_gettime(CLOCK_MONOTONIC, &timestamp.first);
 #endif
 
+#ifndef ESP8266
+    if(test_reentrant_pending) {
+      test_reentrant_pending = 0;
+      test_reentrant_guard = 1;
+      test_reentrant_result = 0;
+    }
+#endif
     ret = rule_run(rules[nrrules-1], 0);
+#ifndef ESP8266
+    if(test_reentrant_result != -1) {
+      fprintf(stderr, "re-entrant rule_run was not rejected (result=%d)\n", test_reentrant_result);
+      exit(-1);
+    }
+#endif
 
 #if defined(DEBUG) && !defined(ESP8266)
   clock_gettime(CLOCK_MONOTONIC, &timestamp.second);

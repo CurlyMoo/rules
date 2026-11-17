@@ -4487,7 +4487,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   return 0;
 }
 
-int8_t rule_run(struct rules_t *obj, uint8_t validate) {
+static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   uint16_t pos = 0;
   uint8_t t = 0;
 
@@ -5354,6 +5354,36 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     }
     goto BEGIN;
   }
+}
+
+/* The VM uses shared global state; reject recursive entry into the interpreter.
+ *
+ * This is a non-blocking guard: a caller that finds the interpreter active
+ * receives -1 instead of waiting. On the ESP8266 (Xtensa lx106) the core has
+ * no atomic read-modify-write instruction and the GCC __sync builtins are not
+ * guaranteed to be available, so a plain flag is used there. The ESP8266 runs
+ * a single thread of execution, which makes the flag sufficient to reject a
+ * recursive call from a callback. Everywhere else the guard is atomic.
+ */
+
+static volatile int rule_run_active = 0;
+
+#if defined(ESP8266)
+  #define RULE_RUN_ENTER() (rule_run_active ? 1 : ((rule_run_active = 1), 0))
+  #define RULE_RUN_LEAVE() do { rule_run_active = 0; } while(0)
+#else
+  #define RULE_RUN_ENTER() __sync_lock_test_and_set(&rule_run_active, 1)
+  #define RULE_RUN_LEAVE() __sync_lock_release(&rule_run_active)
+#endif
+
+int8_t rule_run(struct rules_t *obj, uint8_t validate) {
+ if(RULE_RUN_ENTER()) {
+    return -1;
+  }
+
+  int8_t result = rule_run_impl(obj, validate);
+  RULE_RUN_LEAVE();
+  return result;
 }
 
 #ifdef DEBUG
