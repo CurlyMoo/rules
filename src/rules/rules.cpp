@@ -4645,8 +4645,16 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
 
         if(type == VPTR && in_child == -1) {
           if(pos == 0) {
-            go = TIF;
-            ret = LPAREN;
+            /*
+             * The arguments of the event are done: "on foo($a) then ...". Continue
+             * after the `then` like an event without arguments does. Entering
+             * the `if` state here made the first statement look for groups in
+             * the whole rest of the rule, because it stops at a `then`, so the
+             * group of a later statement was compiled before the statements in
+             * front of it.
+             */
+            go = TTHEN;
+            ret = TEVENT;
             pos+=2;
           } else {
             go = TIF;

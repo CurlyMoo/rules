@@ -855,6 +855,13 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $s = concat('x', 'y'); end", { { "[1]$s = xy", 167 } }, { { "[1]$s = xy", 167 } }, 0 },
   { "if 1 == 1 then $s = concat('x', 'y', 'z'); end", { { "[1]$s = xyz", 189 } }, { { "[1]$s = xyz", 189 } }, 0 },
   { "if 1 == 1 then $s = concat($b, 'y'); end", { { "[1]$s = 2y", 172 } }, { { "[1]$s = 2y", 172 } }, 0 },
+  { "on foo($a) then $l = 5; $m = (1 + 1); end", { { "[1]$a = NULL[1]$l = 5[1]$m = 2", 169 } }, { { "[1]$a = NULL[1]$l = 5[1]$m = 2", 169 } }, 0 },
+  { "on foo($a) then $l = 0; $m = max(1, 2); $o = 4; end", { { "[1]$a = NULL[1]$l = 0[1]$m = 2[1]$o = 4", 208 } }, { { "[1]$a = NULL[1]$l = 0[1]$m = 2[1]$o = 4", 208 } }, 0 },
+  { "on foo($a) then $l = 5; $n = 6; $m = 3 * (1 + 1) + $a; end", { { "[1]$a = NULL[1]$l = 5[1]$n = 6[1]$m = NULL", 216 } }, { { "[1]$a = NULL[1]$l = 5[1]$n = 6[1]$m = NULL", 216 } }, 0 },
+  { "on foo($a) then $l = 0; if $a < ($a + $a) then $l = 5; end end", { { "[1]$a = NULL[1]$l = 5", 174 } }, { { "[1]$a = NULL[1]$l = 0", 174 } }, 0 },
+  { "on foo($a, $b) then $l = $a; $m = $a + ($b + 1); end if 1 == 1 then foo(2, 3); end", { { "[1]$a = NULL[1]$b = NULL[1]$l = NULL[1]$m = NULL", 212 }, { "[1]$a = 2[1]$b = 3[1]$l = 2[1]$m = 6", 240 } }, { { "[1]$a = NULL[1]$b = NULL[1]$l = NULL[1]$m = NULL", 212 }, { "[1]$a = 2[1]$b = 3[1]$l = 2[1]$m = 6", 240 } }, 0 },
+  { "on foo($a, $b) then $l = 1; if $a > 1 then $l = 2; else $l = 3; end $m = ($a + 1) * $b; end if 1 == 1 then foo(2, 3); $c = 4; foo(1, 5); end", { { "[1]$a = NULL[1]$b = NULL[1]$l = 3[1]$m = NULL", 236 }, { "[1]$a = 1[1]$b = 5[1]$l = 3[1]$m = 10[2]$c = 4", 287 } }, { { "[1]$a = NULL[1]$b = NULL[1]$l = 3[1]$m = NULL", 236 }, { "[1]$a = 1[1]$b = 5[1]$l = 3[1]$m = 10[2]$c = 4", 287 } }, 0 },
+  { "on foo($a) then $l = 1; $m = $a * ($a + $l); end on bar($a) then $n = 2; foo($a + $n); $o = ($n + 1) * 2; end if 1 == 1 then bar(1); end", { { "[1]$a = NULL[1]$l = 1[1]$m = NULL", 185 }, { "[1]$a = NULL[1]$l = 1[1]$m = NULL[2]$a = NULL[2]$n = 2[2]$o = 6", 303 }, { "[1]$a = 3[1]$l = 1[1]$m = 12[2]$a = 1[2]$n = 2[2]$o = 6", 307 } }, { { "[1]$a = NULL[1]$l = 1[1]$m = NULL", 185 }, { "[1]$a = NULL[1]$l = 1[1]$m = NULL[2]$a = NULL[2]$n = 2[2]$o = 6", 303 }, { "[1]$a = 3[1]$l = 1[1]$m = 12[2]$a = 1[2]$n = 2[2]$o = 6", 307 } }, 0 },
   { "if 1 == 1 then $a = 999999999999999999999999999999999999999999999999999999999999.1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if 1 == 1 then $a = 1; $b = 1; $c = 1; $d = 1; $e = 1; $f = 1; $g = 1; $h = 1; $i = 1; $j = 1; $k = 1; $l = 1; $m = 1; $n = 1; $o = 1; $p = 1; $q = 1; $r = 1; $s = 1; $t = 1; $u = 1; $v = 1; $w = 1; $x = 1; $y = 1; $z = 1; $aa = 1; $ab = 1; $ac = 1; $ad = 1; $ae = 1; $af = 1; $ag = 1; $ah = 1; $aj = 1; $aj = 1; $ak = 1; $al = 1; $am = 1; $an = 1; $ao = 1; $ap = 1; $aq = 1; $ar = 1; $as = 1; $at = 1; $au = 1; $av = 1; $aw = 1; $ax = 1; $ay = 1; $az = 1; $ba = 1; $bb = 1; $bc = 1; $bd = 1; $be = 1; $bf = 1; $bg = 1; $bh = 1; $bj = 1; $bj = 1; $bk = 1; $bl = 1; $bm = 1; $bn = 1; $bo = 1; $bp = 1; $bq = 1; $br = 1; $bs = 1; $bt = 1; $bu = 1; $bv = 1; $bw = 1; $bx = 1; $by = 1; $bz = 1; $ca = 1; $cb = 1; $cc = 1; $cd = 1; $ce = 1; $cf = 1; $cg = 1; $ch = 1; $cj = 1; $cj = 1; $ck = 1; $cl = 1; $cm = 1; $cn = 1; $co = 1; $cp = 1; $cq = 1; $cr = 1; $cs = 1; $ct = 1; $cu = 1; $cv = 1; $cw = 1; $cx = 1; $cy = 1; $cz = 1; $da = 1; $db = 1; $dc = 1; $dd = 1; $de = 1; $df = 1; $dg = 1; $dh = 1; $dj = 1; $dj = 1; $dk = 1; $dl = 1; $dm = 1; $dn = 1; $do = 1; $dp = 1; $dq = 1; $dr = 1; $ds = 1; $dt = 1; $du = 1; $dv = 1; $dw = 1; $dx = 1; $dy = 1; $dz = 1; $ea = 1; $eb = 1; $ec = 1; $ed = 1; $ee = 1;end", { { "", 3098 } }, { { "", 0 } }, -1 },
   /* A jump over more than 255 operations is refused. */
@@ -1271,8 +1278,8 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
   memset(cpytxt, 0, len+1);
 #if (!defined(NON32XFER_HANDLER) && defined(MMU_SEC_HEAP)) || defined(COVERALLS)
   if((void *)mempool >= (void *)MMU_SEC_HEAP) {
-    for(y=0;y<len;y++) {
-      cpytxt[y] = mmu_get_uint8(&((unsigned char *)input.payload)[y]);
+    for(uint16_t k=0;k<len;k++) {
+      cpytxt[k] = mmu_get_uint8(&((unsigned char *)input.payload)[k]);
     }
   } else {
 #endif
@@ -1453,8 +1460,8 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
       OUT_OF_MEMORY
     }
     memset(cpytxt, 0, len+1);
-    for(y=0;y<len;y++) {
-      cpytxt[y] = mmu_get_uint8(&((unsigned char *)input.payload)[y]);
+    for(uint16_t k=0;k<len;k++) {
+      cpytxt[k] = mmu_get_uint8(&((unsigned char *)input.payload)[k]);
     }
   }
 
@@ -1564,8 +1571,8 @@ void check_rule_by_name(unsigned char *mempool, uint16_t size) {
   memset(cpytxt, 0, len+1);
 #if (!defined(NON32XFER_HANDLER) && defined(MMU_SEC_HEAP)) || defined(COVERALLS)
   if((void *)mempool >= (void *)MMU_SEC_HEAP) {
-    for(y=0;y<len;y++) {
-      cpytxt[y] = mmu_get_uint8(&((unsigned char *)input.payload)[y]);
+    for(uint16_t k=0;k<len;k++) {
+      cpytxt[k] = mmu_get_uint8(&((unsigned char *)input.payload)[k]);
     }
   } else {
 #endif
@@ -1588,8 +1595,8 @@ void check_rule_by_name(unsigned char *mempool, uint16_t size) {
       OUT_OF_MEMORY
     }
     memset(cpytxt, 0, len+1);
-    for(y=0;y<len;y++) {
-      cpytxt[y] = mmu_get_uint8(&((unsigned char *)input.payload)[y]);
+    for(uint16_t k=0;k<len;k++) {
+      cpytxt[k] = mmu_get_uint8(&((unsigned char *)input.payload)[k]);
     }
   }
 
@@ -1676,8 +1683,8 @@ void check_rule_by_id(unsigned char *mempool, uint16_t size) {
 #if (!defined(NON32XFER_HANDLER) && defined(MMU_SEC_HEAP)) || defined(COVERALLS)
   if((void *)mempool >= (void *)MMU_SEC_HEAP) {
     /*LCOV_EXCL_START*/
-    for(y=0;y<len;y++) {
-      cpytxt[y] = mmu_get_uint8(&((unsigned char *)input.payload)[y]);
+    for(uint16_t k=0;k<len;k++) {
+      cpytxt[k] = mmu_get_uint8(&((unsigned char *)input.payload)[k]);
     }
     /*LCOV_EXCL_STOP*/
   } else {
@@ -1809,8 +1816,8 @@ int8_t run_two_mempools(struct pbuf *mem) {
   memset(cpytxt, 0, len+1);
 #if (!defined(NON32XFER_HANDLER) && defined(MMU_SEC_HEAP)) || defined(COVERALLS)
   if((void *)mem->payload >= (void *)MMU_SEC_HEAP) {
-    for(y=0;y<len;y++) {
-      cpytxt[y] = mmu_get_uint8(&((unsigned char *)input.payload)[y]);
+    for(uint16_t k=0;k<len;k++) {
+      cpytxt[k] = mmu_get_uint8(&((unsigned char *)input.payload)[k]);
     }
   } else {
 #endif
