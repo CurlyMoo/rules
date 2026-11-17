@@ -3267,6 +3267,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 jmp = (struct vm_top_t *)&obj->bc.buffer[lastjmp];
                 if((int8_t)getval(jmp->b) == depth) {
                   int16_t step = getval(obj->bc.nrbytes);
+                  if(((step-lastjmp)/sizeof(struct vm_top_t))+1 > UINT8_MAX) {
+                    logprintf_P(F("ERROR: Block too long (a jump over more than %d operations)"), UINT8_MAX);
+                    return -1;
+                  }
                   setval(jmp->a, ((step-lastjmp)/sizeof(struct vm_top_t))+1);
                   setval(jmp->b, 0);
                   break;
@@ -4418,6 +4422,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             if(gettype(obj->bc.buffer[lastjmp]) == OP_JMP) {
               jmp = (struct vm_top_t *)&obj->bc.buffer[lastjmp];
               if((int8_t)getval(jmp->b) == depth) {
+                if(((step-lastjmp)/sizeof(struct vm_top_t)) > UINT8_MAX) {
+                  logprintf_P(F("ERROR: Block too long (a jump over more than %d operations)"), UINT8_MAX);
+                  return -1;
+                }
                 setval(jmp->b, 0);
                 setval(jmp->a, ((step-lastjmp)/sizeof(struct vm_top_t)));
               }
@@ -4850,6 +4858,11 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     if(t == 1 || validate == 1) {
       pos += sizeof(struct vm_top_t);
     } else {
+      /*
+       * A jump is always forward and its distance is an unsigned byte (the
+       * check above reads it that way). Reading it as an int8_t sent a jump
+       * over more than 127 operations backwards, outside of the bytecode.
+       */
       pos += (sizeof(struct vm_top_t)*(uint8_t)getval(node->a));
     }
 
