@@ -599,7 +599,6 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $a = round(1.234567, 9); end", { { "[1]$a = 1.23457", 0 } }, { { "[1]$a = 1.23457", 0 } }, 0 },
   { "if 1 == 1 then $a = round(1.234567, 10); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if 1 == 1 then $a = round(1.234567, -1); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
-
   { "if 1 == 1 then $a = 1;end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
   { "if 1 == 1 then $a = NULL; end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
   { "if (1 == 1) then $a = 1; end", { { "[1]$a = 1", 0 } }, { { "[1]$a = 1", 0 } }, 0 },
@@ -613,6 +612,17 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $a = max(NULL, NULL); end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
   { "if 1 == 1 then $a = min(NULL); end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
   { "if 1 == 1 then $a = coalesce(NULL, NULL); end", { { "[1]$a = NULL", 0 } }, { { "[1]$a = NULL", 0 } }, 0 },
+  /*
+   * A chain of right associative operators that starts with a variable was not
+   * rotated completely: $x ^ 1.5 ^ 1.5 ^ 3 was evaluated as $x ^ ((1.5 ^ 1.5) ^ 3).
+   * Chains with the same shape as the following rule never finished compiling,
+   * because the rotation ran over the statements in front of the expression.
+   */
+  { "if 1 == 1 then $x = 2; $a = $x ^ 1.5 ^ 1.5 ^ 3; end", { "[1]$x = 2[1]$a = 15.2342", 0 }, { "[1]$x = 2[1]$a = 15.2342", 0 }, 0 },
+  { "if 1 == 1 then $y = 3; $a = $y ^ 2 ^ 1.5 ^ 1.5; end", { "[1]$y = 3[1]$a = 50.6677", 0 }, { "[1]$y = 3[1]$a = 50.6677", 0 }, 0 },
+  { "if 1 == 1 then $x = 2; $a = $x ^ 1.5 ^ $x ^ 1.5; end", { "[1]$x = 2[1]$a = 8.86545", 0 }, { "[1]$x = 2[1]$a = 8.86545", 0 }, 0 },
+  { "if 31 ^ $c ^ 1.15 ^ 1.16 ^ $c ^ 1.15 ^ 51 then foo();$a = 0 ^ $c ^ 1.15 ^ $c; end", { "[1]$a = 0", 0 }, { "", 0 }, 0 },
+  { "if 1 == 1 then $c = 1.5; $i = 2; $b = 3; if 1.1 ^ 3 / 1.2 ^ $c ^ $i ^ $c ^ 1.15 ^ 1.16 == 5 then foo(); $a = $b + 1 ^ $c ^ 1.15 ^ 1.16; end end", { "[1]$c = 1.5[1]$i = 2[1]$b = 3[1]$a = 4", 0 }, { "[1]$c = 1.5[1]$i = 2[1]$b = 3", 0 }, 0 },
 
   /*
    * Invalid rules

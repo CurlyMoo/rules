@@ -2939,7 +2939,16 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   }
 
                   if(getval(z->type) == OP_GETVAL) {
-                    break;
+                    /*
+                     * The left operand is a variable, there is nothing to
+                     * rotate with. Continue with the operation in front of
+                     * this one, like for a constant, instead of stopping:
+                     * the right side of "$a ^ b ^ c ^ d" still had to be
+                     * rotated, so it was evaluated as $a ^ ((b ^ c) ^ d).
+                     */
+                    tmp2 = tmp1;
+                    tmp1 = bc_before(tmp2);
+                    continue;
                   }
 
                   setval(x->type, getval(z->type));
@@ -3491,6 +3500,17 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 continue;
               } break;
               case TVAR: {
+                /*
+                 * Same as for the other statements that can follow a call
+                 * (see above): without this reset the numbering of the
+                 * operations of "foo(); $a = ..." continues behind the call,
+                 * the marker of the first operation (number 1) of the
+                 * expression is missing, bc_parse_math_order searches back
+                 * to the start of the rule and the reordering rotated over
+                 * the operations of the statements in front of it, forever
+                 * for some chains of ^ operators.
+                 */
+                mathcnt = 0;
                 go = TVAR;
                 ret = TIF;
                 continue;
