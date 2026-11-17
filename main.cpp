@@ -663,6 +663,18 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $x = 2; $a = $x ^ 1.5 ^ $x ^ 1.5; end", { "[1]$x = 2[1]$a = 8.86545", 0 }, { "[1]$x = 2[1]$a = 8.86545", 0 }, 0 },
   { "if 31 ^ $c ^ 1.15 ^ 1.16 ^ $c ^ 1.15 ^ 51 then foo();$a = 0 ^ $c ^ 1.15 ^ $c; end", { "[1]$a = 0", 0 }, { "", 0 }, 0 },
   { "if 1 == 1 then $c = 1.5; $i = 2; $b = 3; if 1.1 ^ 3 / 1.2 ^ $c ^ $i ^ $c ^ 1.15 ^ 1.16 == 5 then foo(); $a = $b + 1 ^ $c ^ 1.15 ^ 1.16; end end", { "[1]$c = 1.5[1]$i = 2[1]$b = 3[1]$a = 4", 0 }, { "[1]$c = 1.5[1]$i = 2[1]$b = 3", 0 }, 0 },
+  /*
+   * A group that was compiled before is referred to by its position: it has to follow
+   * when the operations of the argument next to it change place. The parentheses
+   * around one character, "(3)", are dropped by the tokenizer together with their own
+   * closing parenthesis, not with the one of the call or group around them.
+   */
+  { "if 1 == 1 then $x = 3; $a = max(max(1, 3) - $x * ($x), ($x + $x)); end", { "[1]$x = 3[1]$a = 6", 0 }, { "[1]$x = 3[1]$a = 6", 0 }, 0 },
+  { "if 1 == 1 then $x = 3; $a = max(max(1, 3) - 2 * ($x), ($x + $x)); end", { "[1]$x = 3[1]$a = 6", 0 }, { "[1]$x = 3[1]$a = 6", 0 }, 0 },
+  { "if 1 == 1 then $x = 2; $a = max(1, (3)); end", { "[1]$x = 2[1]$a = 3", 0 }, { "[1]$x = 2[1]$a = 3", 0 }, 0 },
+  { "if 1 == 1 then $x = 2; $a = max((3), 1, (4)); end", { "[1]$x = 2[1]$a = 4", 0 }, { "[1]$x = 2[1]$a = 4", 0 }, 0 },
+  { "if 1 == 1 then $x = 2; $a = ((3) + 1); end", { "[1]$x = 2[1]$a = 4", 0 }, { "[1]$x = 2[1]$a = 4", 0 }, 0 },
+  { "if 1 == 1 then $x = 2; $a = 2 * ((3) + 1); end", { "[1]$x = 2[1]$a = 8", 0 }, { "[1]$x = 2[1]$a = 8", 0 }, 0 },
 
   /*
    * Invalid rules

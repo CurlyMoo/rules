@@ -704,6 +704,12 @@ static int8_t rule_prepare(char **text,
 
   uint16_t pos = 0, nrblocks = 0, tpos = 0;
   uint16_t nrtokens = 0, l_func_pos = 0, l_lparen_pos = 0;
+  /*
+   * Which of the open parentheses are written as token. The parentheses around one
+   * character, "(4)", are dropped, so a ')' has to know if its own '(' was dropped:
+   * the last '(' is not the one that belongs to it in "max(1, (3))" and "((3) + 1)".
+   */
+  uint32_t paren_mask = 0;
   uint8_t ctx = 0, do_clear = 1;
   int8_t nrhooks = 0, do_test = 1;
   char current = 0, next = 0;
@@ -1218,13 +1224,27 @@ static int8_t rule_prepare(char **text,
         nrtokens++;
         setval((*text)[tpos], LPAREN); tpos++;
         l_lparen_pos = pos;
+        if(nrhooks >= 0 && nrhooks < 32) {
+          paren_mask |= (1UL << nrhooks);
+        }
       } else {
         l_lparen_pos = 0;
+        if(nrhooks >= 0 && nrhooks < 32) {
+          paren_mask &= ~(1UL << nrhooks);
+        }
       }
       nrhooks++;
       pos++;
     } else if(current == ')') {
-      if(l_lparen_pos > 0 && ((pos-l_lparen_pos) >= 2 || l_lparen_pos == l_func_pos)) {
+      /*
+       * The '(' of this ')' was written as token, unless it was dropped. Only the
+       * parentheses without content, "()", are not written as a pair.
+       */
+      uint8_t lparen_written = (l_lparen_pos > 0);
+      if(nrhooks > 0 && nrhooks <= 32) {
+        lparen_written = ((paren_mask >> (nrhooks-1)) & 1UL) != 0;
+      }
+      if(lparen_written && (l_lparen_pos == 0 || (pos-l_lparen_pos) >= 2 || l_lparen_pos == l_func_pos)) {
         nrtokens++;
         setval((*text)[tpos], RPAREN); tpos++;
       }
@@ -2556,7 +2576,38 @@ static void bc_math_rename(struct rules_t *obj, int16_t limit, int8_t xA, int8_t
   }
 }
 
-static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
+/*
+ * A group or call that was compiled before is referred to by a VPTR token that holds
+ * the position of its last operation. When two operations change place, the tokens
+ * that are still waiting to be used have to follow them.
+ */
+static void bc_vptr_swap(char **text, uint16_t x, uint16_t y) {
+  uint16_t pos = 0, start = 0, len = 0;
+  uint8_t type = 0;
+
+  while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
+    if(type == VPTR) {
+      uint16_t p = ((getval((*text)[start+sizeof(uint8_t)]) & 0xFF) << 8);
+      p |= getval((*text)[start+sizeof(uint8_t)+sizeof(uint8_t)]) & 0xFF;
+      uint16_t n = p;
+      if(p == x) {
+        n = y;
+      } else if(p == y) {
+        n = x;
+      }
+      if(n != p) {
+        setval((*text)[start+sizeof(uint8_t)], (n >> 8) & 0xFF);
+        setval((*text)[start+sizeof(uint8_t)+sizeof(uint8_t)], n & 0xFF);
+      }
+    }
+    if(type == TEOF) {
+      break;
+    }
+    pos++;
+  }
+}
+
+static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit) {
   int16_t tmp1 = -1, tmp1B = -1, tmp1C = -1;
   uint16_t nrbytes = bc_before(getval(obj->bc.nrbytes));
 
@@ -2611,6 +2662,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           setval(y->c, xC);
 
           bc_math_rename(obj, limit, xA, yA);
+          bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
         }
       }
     }
@@ -2663,6 +2715,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           setval(y->c, xC);
 
           bc_math_rename(obj, limit, xA, yA);
+          bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
         }
       }
     }
@@ -2724,6 +2777,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             setval(y->c, xC);
 
             bc_math_rename(obj, limit, xA, yA);
+            bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
           }
         }
       }
@@ -2786,6 +2840,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             setval(y->c, xC);
 
             bc_math_rename(obj, limit, xA, yA);
+            bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
           }
         }
       }
@@ -3025,7 +3080,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   setval(z->b, getval(z->c));
                   setval(z->c, d);
 
-                  bc_math_move_closest(obj, limit);
+                  bc_math_move_closest(obj, text, limit);
 
                   tmp2 = tmp2B;
                 } else {
@@ -3090,7 +3145,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   setval(z->b, getval(z->c));
                   setval(z->c, d);
 
-                  bc_math_move_closest(obj, limit);
+                  bc_math_move_closest(obj, text, limit);
                 } else {
                   tmp2 = tmp1;
                 }
