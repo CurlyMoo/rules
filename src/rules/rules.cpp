@@ -110,6 +110,16 @@ static void *jmptbl[JMPSIZE] = { NULL };
  */
 #define TCEVENT 30
 
+/*
+ * Validate the operands of every bytecode instruction before it is executed.
+ * These checks were compiled in for DEBUG builds only, which left release
+ * builds with out-of-bounds reads whenever the bytecode did not match the
+ * variable stack. Set to 0 to save a little flash.
+ */
+#ifndef RULES_VALIDATE_BYTECODE
+#define RULES_VALIDATE_BYTECODE 1
+#endif
+
 #if defined(DEBUG) || defined(COVERALLS)
 uint16_t memused = 0;
 #endif
@@ -674,6 +684,14 @@ static int8_t rule_prepare(char **text,
 
   while(pos < *len) {
     lexer_parse_skip_characters(*text, *len, &pos);
+
+    /*
+     * Only whitespace was left: there is no token to parse. Continuing would
+     * read past the end of the text and underflow the token length below.
+     */
+    if(pos >= *len) {
+      break;
+    }
 
     next = 0;
 
@@ -3246,7 +3264,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
      * and `if` statements, and every one of them needs its own `end`.
      */
     int16_t blocks = 0;
-    uint8_t prev = TEOF;
+    uint8_t prev = TEOF, prevprev = TEOF, need_then = 0;
+    uint8_t paren_depth = 0;
+    uint32_t paren_call = 0;
     while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
       if((type == TEVENT && pos == 0) || type == TIF) {
         blocks++;
@@ -3257,6 +3277,165 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         logprintf_P(F("ERROR: Unbalanced or missing 'end' statement"));
         return -1;
       }
+
+      /*
+       * The condition of an `if` / `else if` and the header of an `on` block
+       * are closed by a `then`, and a `then` is only valid there.
+       */
+      if(type == TTHEN) {
+        if(need_then == 0) {
+          logprintf_P(F("ERROR: Unexpected 'then'"));
+          return -1;
+        }
+        need_then = 0;
+      } else if(need_then == 1) {
+        switch(type) {
+          case TSEMICOLON:
+          case TEND:
+          case TELSE:
+          case TELSEIF:
+          case TIF:
+          case TEOF: {
+            logprintf_P(F("ERROR: Missing 'then'"));
+            return -1;
+          } break;
+          default: break;
+        }
+      }
+      if((type == TEVENT && pos == 0) || type == TIF || type == TELSEIF) {
+        need_then = 1;
+      }
+
+      /*
+       * Two values can't follow each other ("$a $b", "1 2", "(1) 2"), and a
+       * statement starts with an assignment target, a function / event call,
+       * an `if` or one of the block keywords.
+       */
+      {
+        uint8_t operand_end = 0, operand_start = 0;
+        switch(prev) {
+          case TNUMBER1:
+          case TNUMBER2:
+          case TNUMBER3:
+          case TSTRING:
+          case TVAR:
+          case RPAREN:
+          case VPTR:
+          case VCHAR:
+          case VINTEGER:
+          case VFLOAT:
+          case VNULL: {
+            operand_end = 1;
+          } break;
+          default: break;
+        }
+        switch(type) {
+          case TNUMBER1:
+          case TNUMBER2:
+          case TNUMBER3:
+          case TSTRING:
+          case TVAR:
+          case TFUNCTION:
+          case LPAREN:
+          case VPTR:
+          case VCHAR:
+          case VINTEGER:
+          case VFLOAT:
+          case VNULL: {
+            operand_start = 1;
+          } break;
+          default: break;
+        }
+        if(operand_end == 1 && operand_start == 1) {
+          logprintf_P(F("ERROR: Missing operator or ';' before token %d"), pos);
+          return -1;
+        }
+        if(prev == TTHEN || prev == TSEMICOLON || prev == TELSE || prev == TEND) {
+          switch(type) {
+            case TVAR:
+            case TFUNCTION:
+            case TEVENT:
+            case TIF:
+            case TELSE:
+            case TELSEIF:
+            case TEND:
+            case TEOF: {
+            } break;
+            default: {
+              logprintf_P(F("ERROR: Unexpected token at the start of a statement (%d)"), pos);
+              return -1;
+            } break;
+          }
+        }
+        if(prev == TVAR && (pos == 1 || prevprev == TTHEN || prevprev == TSEMICOLON || prevprev == TELSE || prevprev == TEND) && type != TASSIGN) {
+          logprintf_P(F("ERROR: Expected '=' after a variable at the start of a statement (%d)"), pos);
+          return -1;
+        }
+        if(type == TSEMICOLON) {
+          switch(prev) {
+            case TTHEN:
+            case TELSE:
+            case TSEMICOLON:
+            case TASSIGN:
+            case TOPERATOR:
+            case TEVENT:
+            case TEOF: {
+              logprintf_P(F("ERROR: Empty statement"));
+              return -1;
+            } break;
+            default: break;
+          }
+        }
+        if(type == RPAREN && prev == LPAREN && prevprev == TFUNCTION) {
+          logprintf_P(F("ERROR: Function call without arguments (%d)"), pos);
+          return -1;
+        }
+        if(type == TTHEN && prev != TEVENT && operand_end == 0) {
+          logprintf_P(F("ERROR: Unexpected 'then'"));
+          return -1;
+        }
+        if(type == TCOMMA && operand_end == 0) {
+          logprintf_P(F("ERROR: Unexpected ','"));
+          return -1;
+        }
+        if(type == TOPERATOR && operand_end == 0 && prev != LPAREN) {
+          logprintf_P(F("ERROR: Operator without left operand (%d)"), pos);
+          return -1;
+        }
+      }
+
+      /*
+       * Parentheses must match and a ',' is only valid between the arguments
+       * of a function or event call, never in a plain `(...)` group.
+       */
+      if(type == LPAREN) {
+        if(paren_depth >= 32) {
+          logprintf_P(F("ERROR: Parentheses are nested too deep"));
+          return -1;
+        }
+        if(prev == TFUNCTION || prev == TEVENT) {
+          paren_call |= (1UL << paren_depth);
+        } else {
+          paren_call &= ~(1UL << paren_depth);
+        }
+        paren_depth++;
+      } else if(type == RPAREN) {
+        if(paren_depth == 0) {
+          logprintf_P(F("ERROR: Unexpected ')'"));
+          return -1;
+        }
+        paren_depth--;
+      } else if(type == TCOMMA) {
+        if(paren_depth == 0 || (paren_call & (1UL << (paren_depth-1))) == 0) {
+          logprintf_P(F("ERROR: Unexpected ',' outside a function call"));
+          return -1;
+        }
+      } else if(type == TEOF && paren_depth != 0) {
+        logprintf_P(F("ERROR: Missing ')'"));
+        return -1;
+      }
+
+      prevprev = prev;
       prev = type;
       pos++;
     }
@@ -3467,7 +3646,6 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             case TSTRING:
             case TVAR:
             case TFUNCTION:
-            case TEVENT:
             case LPAREN:
             case VPTR:
             case VCHAR:
@@ -4647,7 +4825,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     int16_t b = vm_val_pos((int8_t)getval(node->b));
     int16_t c = vm_val_pos((int8_t)getval(node->c));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) >= 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -4947,7 +5125,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 /*****************/
   STEP_JMP: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     /* LCOV_EXCL_START*/
     if((uint8_t)getval(node->a) <= 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
@@ -5035,7 +5213,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     uint16_t b = (int8_t)getval(node->b)*sizeof(struct vm_vchar_t);
     int16_t a = vm_val_pos(getval(node->a));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->b) < 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -5048,13 +5226,17 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
     }
+    if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+      logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
+      return -1;
+    }
 #endif
 
     vm_stack_push(b, &varstack->buffer[b]);
 
     rule_options.vm_value_get(obj);
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     /* LCOV_EXCL_START*/
     if(rules_gettop() < 2) {
       logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
@@ -5128,7 +5310,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   STEP_SETVAL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) < 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -5143,7 +5325,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       int16_t b = vm_val_pos((int8_t)getval(node->b));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
       if(b > getval(obj->heap->nrbytes)) {
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
@@ -5187,8 +5369,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = (int8_t)(getval(node->b)-1)*sizeof(struct vm_vchar_t);
 
-#if defined(DEBUG) || defined(COVERALLS)
-      if(b > varstack->nrbytes) {
+#if RULES_VALIDATE_BYTECODE
+      if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
       }
@@ -5232,7 +5414,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     if((int8_t)getval(node->a) < 0) {
       int16_t a = vm_val_pos((int8_t)getval(node->a));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
       if(a > getval(obj->heap->nrbytes)) {
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
@@ -5243,8 +5425,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     } else {
       uint16_t a = (uint8_t)(getval(node->a)-1)*sizeof(struct vm_vchar_t);
 
-#if defined(DEBUG) || defined(COVERALLS)
-      if(a > varstack->nrbytes) {
+#if RULES_VALIDATE_BYTECODE
+      if(a + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
       }
@@ -5266,7 +5448,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     uint16_t b = (int8_t)getval(node->b);
     uint16_t c = (int8_t)getval(node->c);
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) > 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -5711,6 +5893,17 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
 
   if(getval(((char *)input->payload)[0]) == 0) {
     return 1;
+  }
+
+  /*
+   * Input consisting of whitespace only holds no rule either
+   */
+  {
+    uint16_t skip = 0;
+    lexer_parse_skip_characters((char *)input->payload, newlen, &skip);
+    if(skip >= newlen) {
+      return 1;
+    }
   }
 
   {
