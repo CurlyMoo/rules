@@ -2508,6 +2508,54 @@ static int16_t bc_find_math_dep(struct rules_t *obj, uint16_t start, uint16_t a)
   return pos;
 }
 
+/*
+ * bc_math_move_closest swaps the type and operands of two neighbouring operations
+ * and renames the temporary values that refer to them. That is only possible for
+ * operations that produce a plain value: math operations and OP_GETVAL. The
+ * arguments of a function call (OP_PUSH) and the call itself (OP_CALL) have a
+ * different meaning of the 'a' operand, so they are a barrier: an operation can
+ * not be moved over them. Swapping them corrupted the bytecode, e.g. for
+ * "(2 + 4) ^ max($a, 3) ^ 1".
+ */
+static uint8_t bc_math_movable(uint8_t type) {
+  return is_op_and_math(type) || type == OP_GETVAL;
+}
+
+/*
+ * The temporary values xA and yA of two swapped operations change place: rename
+ * all the references to them. A reference is an operand of a math operation or
+ * the value that is pushed as argument of a function (OP_PUSH with c == 0).
+ * The c operand of the other push is a flag, so it can not be renamed.
+ */
+static void bc_math_rename(struct rules_t *obj, int16_t limit, int8_t xA, int8_t yA) {
+  int32_t pos = limit;
+  while(pos != -1) {
+    struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[pos];
+
+    if(gettype(z->type) == OP_PUSH) {
+      if(getval(z->c) == 0) {
+        if((int8_t)getval(z->a) == xA) {
+          setval(z->a, yA);
+        } else if((int8_t)getval(z->a) == yA) {
+          setval(z->a, xA);
+        }
+      }
+    } else if(gettype(z->type) != OP_GETVAL && gettype(z->type) != OP_CALL) {
+      if(getval(z->c) == xA) {
+        setval(z->c, yA);
+      } else if(getval(z->c) == yA) {
+        setval(z->c, xA);
+      }
+      if(getval(z->b) == xA) {
+        setval(z->b, yA);
+      } else if(getval(z->b) == yA) {
+        setval(z->b, xA);
+      }
+    }
+    pos = bc_next(obj, pos);
+  }
+}
+
 static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
   int16_t tmp1 = -1, tmp1B = -1, tmp1C = -1;
   uint16_t nrbytes = bc_before(getval(obj->bc.nrbytes));
@@ -2548,6 +2596,9 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           }
 
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+          if(!bc_math_movable(gettype(y->type))) {
+            break;
+          }
           int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
           int8_t yA = getval(y->a);
 
@@ -2559,25 +2610,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           setval(y->b, xB);
           setval(y->c, xC);
 
-          tmp1C = limit;
-          while(tmp1C != -1) {
-            struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
-
-            if(gettype(z->type) != OP_GETVAL &&
-               gettype(z->type) != OP_CALL) {
-              if(getval(z->c) == xA) {
-                setval(z->c, yA);
-              } else if(getval(z->c) == yA) {
-                setval(z->c, xA);
-              }
-              if(getval(z->b) == xA) {
-                setval(z->b, yA);
-              } else if(getval(z->b) == yA) {
-                setval(z->b, xA);
-              }
-            }
-            tmp1C = bc_next(obj, tmp1C);
-          }
+          bc_math_rename(obj, limit, xA, yA);
         }
       }
     }
@@ -2615,6 +2648,9 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           }
 
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+          if(!bc_math_movable(gettype(y->type))) {
+            break;
+          }
           int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
           int8_t yA = getval(y->a);
 
@@ -2626,25 +2662,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           setval(y->b, xB);
           setval(y->c, xC);
 
-          tmp1C = limit;
-          while(tmp1C != -1) {
-            struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
-
-            if(gettype(z->type) != OP_GETVAL &&
-               gettype(z->type) != OP_CALL) {
-              if(getval(z->c) == xA) {
-                setval(z->c, yA);
-              } else if(getval(z->c) == yA) {
-                setval(z->c, xA);
-              }
-              if(getval(z->b) == xA) {
-                setval(z->b, yA);
-              } else if(getval(z->b) == yA) {
-                setval(z->b, xA);
-              }
-            }
-            tmp1C = bc_next(obj, tmp1C);
-          }
+          bc_math_rename(obj, limit, xA, yA);
         }
       }
     }
@@ -2691,6 +2709,9 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             }
 
             struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
+            if(!bc_math_movable(gettype(y->type))) {
+              break;
+            }
             int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
             int8_t yA = getval(y->a);
 
@@ -2702,25 +2723,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             setval(y->b, xB);
             setval(y->c, xC);
 
-            tmp1B = limit;
-            while(tmp1B != -1) {
-              struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
-
-              if(gettype(z->type) != OP_GETVAL &&
-                 gettype(z->type) != OP_CALL) {
-                if(getval(z->c) == xA) {
-                  setval(z->c, yA);
-                } else if(getval(z->c) == yA) {
-                  setval(z->c, xA);
-                }
-                if(getval(z->b) == xA) {
-                  setval(z->b, yA);
-                } else if(getval(z->b) == yA) {
-                  setval(z->b, xA);
-                }
-              }
-              tmp1B = bc_next(obj, tmp1B);
-            }
+            bc_math_rename(obj, limit, xA, yA);
           }
         }
       }
@@ -2768,6 +2771,9 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             }
 
             struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+            if(!bc_math_movable(gettype(y->type))) {
+              break;
+            }
             int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
             int8_t yA = getval(y->a);
 
@@ -2779,25 +2785,7 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             setval(y->b, xB);
             setval(y->c, xC);
 
-            tmp1C = limit;
-            while(tmp1C != -1) {
-              struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
-
-              if(gettype(z->type) != OP_GETVAL &&
-                 gettype(z->type) != OP_CALL) {
-                if(getval(z->c) == xA) {
-                  setval(z->c, yA);
-                } else if(getval(z->c) == yA) {
-                  setval(z->c, xA);
-                }
-                if(getval(z->b) == xA) {
-                  setval(z->b, yA);
-                } else if(getval(z->b) == yA) {
-                  setval(z->b, xA);
-                }
-              }
-              tmp1C = bc_next(obj, tmp1C);
-            }
+            bc_math_rename(obj, limit, xA, yA);
           }
         }
       }
@@ -4374,9 +4362,21 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             ret = TFUNCTION;
           } break;
           case TCOMMA: {
+            uint8_t next = 0;
             pos++;
-            go = LPAREN;
-            ret = TFUNCTION;
+            if(lexer_peek(text, pos+1, &next, &start, &len) >= 0 && next == TOPERATOR) {
+              /*
+               * The next argument is a group of operators: the operand is at `pos`
+               * and the operator behind it. This is the same as the lookahead of
+               * LPAREN, which is skipped when a call as argument comes first:
+               * max(max(1, 2), max(3, 4) - $a, 2 - $a, 3)
+               */
+              go = TOPERATOR;
+              ret = LPAREN;
+            } else {
+              go = LPAREN;
+              ret = TFUNCTION;
+            }
           } break;
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
