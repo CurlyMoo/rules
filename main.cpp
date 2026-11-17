@@ -727,6 +727,17 @@ bar", 127 } }, 0 }, // Newline
   { "if 1 == 1 then $a = round(); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if foo() then $a = 1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { "if 1 == 1 then $a = * 2; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  /*
+   * Parentheses must match and a ',' only separates function arguments
+   */
+  { "if 1 == 1 then $a =(2, 32); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if (1, 2) == 1 then $a = 1; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = (1 + 2)); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = ((1 + 2); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = max(1, 2; end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = max(1,, 2); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = max(1, 2) ^ (3, 4); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
+  { "if 1 == 1 then $a = (1 + (2, 3)); end", { { NULL, 0 } }, { { NULL, 0 } }, -1 },
   { " ", { { NULL, 0 } }, { { NULL, 0 } }, 1 },
   { "\t", { { NULL, 0 } }, { { NULL, 0 } }, 1 },
   { "\n", { { NULL, 0 } }, { { NULL, 0 } }, 1 },
@@ -2065,6 +2076,15 @@ static int test_callback_failure_stack(void) {
   return failed;
 }
 
+static int test_ref_null(void) {
+  /* No varstack allocated at this point, and a NULL string: must be a no-op */
+  rules_ref(NULL);
+  rules_unref(NULL);
+  rules_ref("not tracked");
+  rules_unref("not tracked");
+  return 0;
+}
+
 int main(void) {
   int nrtests = sizeof(unittests)/sizeof(unittests[0]), i = 0;
 
@@ -2193,6 +2213,11 @@ int main(void) {
 
   if(test_callback_failure_stack() != 0) {
     fprintf(stderr, "FAIL: callback stack invariant\n");
+    return 1;
+  }
+
+  if(test_ref_null() != 0) {
+    fprintf(stderr, "FAIL: rules_ref / rules_unref with NULL\n");
     return 1;
   }
 

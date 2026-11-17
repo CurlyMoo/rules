@@ -554,10 +554,15 @@ static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *s
 
 /* Discard variable entries appended while compiling a rule that failed. */
 static void varstack_rollback(uint16_t nrbytes) {
-  uint16_t current = varstack->nrbytes;
+  if(varstack == NULL || nrbytes > getval(varstack->nrbytes)) {
+    return;
+  }
+
+  uint16_t current = getval(varstack->nrbytes);
 
   while(current > nrbytes) {
     struct vm_vchar_t *value = (struct vm_vchar_t *)&varstack->buffer[current - sizeof(struct vm_vchar_t)];
+
     FREE(value->value);
     memset(value, 0, sizeof(struct vm_vchar_t));
     current -= sizeof(struct vm_vchar_t);
@@ -1675,6 +1680,10 @@ void rules_pushstring(char *str) {
 }
 
 void rules_ref(const char *str) {
+  /* rules_tostring() returns NULL when the stack doesn't hold a string */
+  if(str == NULL || varstack == NULL) {
+    return;
+  }
   int32_t c = varstack_find((char **)&str, 0, strlen(str));
   if(c == -1) {
     return;
@@ -1687,13 +1696,16 @@ void rules_ref(const char *str) {
 }
 
 void rules_unref(const char *str) {
+  if(str == NULL || varstack == NULL) {
+    return;
+  }
   int32_t c = varstack_find((char **)&str, 0, strlen(str));
   if(c == -1) {
     return;
   }
 
   struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[c];
-  if(getval(node->fixed) == 0) {
+  if(getval(node->fixed) == 0 && getval(node->ref) > 0) {
     setval(node->ref, getval(node->ref)-1);
     if(getval(node->ref) == 0) {
       FREE(node->value);
