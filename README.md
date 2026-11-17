@@ -287,6 +287,46 @@ Variables can be used in math to prioritize condition above their regular preced
 
 ## API
 
+### API lifecycle and compatibility contract
+
+The public C interface is declared in `src/rules/rules.h`. The library currently does not declare a separately versioned ABI, so applications should rebuild against the header shipped with the exact library revision they use. Do not assume that the layout of public structs or the bytecode representation is stable across revisions.
+
+### Thread safety and re-entrancy
+
+The rules engine is **not generally thread-safe**. Calls that access or modify the same engine state must be serialized by the application. This includes rule initialization/parsing, execution, garbage collection, and any API operation that changes engine state or callback registration. Do not run these operations concurrently on the same ruleset or its memory pool unless the application provides synchronization.
+
+The `rule_run()` entry guard rejects a concurrent or recursive call to `rule_run()` with `-1` (atomically on most targets; on the ESP8266, which has no atomic instructions and a single thread of execution, with a plain flag that is sufficient to reject a recursive call from a callback); it does not wait for the active run to finish. This protects entry through `rule_run()` only. It does **not** make other public API functions thread-safe, nor does it protect direct calls to them that overlap with execution. Applications must still ensure that all other access to shared engine state is serialized.
+
+A callback invoked during `rule_run()` must not call `rule_run()` recursively: the nested call is rejected. If an application uses multiple threads or RTOS tasks, it should route engine operations through one owner task or protect them with an application-level synchronization mechanism. The entry guard is not a replacement for that broader synchronization.
+
+#### Parsing and return values
+
+`rule_initialize()` processes one rule block per call:
+
+- `0`: a rule block was successfully parsed; update `input.payload` to the next block as shown in the examples.
+- `1`: there is no further non-empty input to parse.
+- `-1`: parsing/preparation failed, or the supplied mempool could not accommodate the rule.
+
+The function may update `input` and the rule collection while parsing. Treat a negative return as a failed parse and do not run a partially parsed rule. Call `rules_gc()` when abandoning or restarting a rule set.
+
+`rule_run(rule, validate)` executes a previously parsed rule. Its return value is `0` on success and `-1` on failure; callback failures can therefore propagate as rule execution failures.
+
+#### Ownership and cleanup
+
+The caller owns the memory backing each `pbuf` mempool and must keep it alive while parsed rules use it. The rule objects and their bytecode are stored in the supplied mempool; the array of `struct rules_t *` is managed by the library.
+
+Call `rules_gc(&rules, &nrrules)` to release the rule-pointer array and the library's global variable-stack allocations, and to reset `rules` to `NULL` and `nrrules` to `0`. Do not free the rule-pointer array separately after calling `rules_gc()`. The caller remains responsible for freeing any mempool payload it allocated.
+
+The API also uses global state (including `rule_options` and VM stacks). Do not assume that independent interpreters can be used concurrently or re-entrantly unless the application serializes access.
+
+#### Callback compatibility
+
+Initialize the callback fields in `rule_options` before parsing or executing rules. A missing callback means that the corresponding integration is unavailable; in particular, variables and events require application-provided callbacks. Callback signatures and the `struct rules_t` layout are defined in `src/rules/rules.h`.
+
+Custom function callbacks should return `0` on success and `-1` on failure. When a callback consumes arguments from the VM stack, it must leave the stack in the documented state expected by the interpreter on both success and failure; do not leave stale arguments on an error path.
+
+These notes describe the behavior of the current implementation, not a promise that future releases preserve binary compatibility. Review the header and changelog when upgrading.
+
 ### Providing rules
 
 ```c
@@ -588,6 +628,12 @@ An function module should return `0` if it ran correctly, if it failed, return `
 The heap will only contain values to be used by the function. Make sure to parse all variables or to return an error. You can remove variables from the heap when you're done parsing them by using the `rules_remove(rule, -1)` helper function. The second argument is the relative position on the heap.
 
 ## Technical reference
+
+### Memory allocation failure
+
+The current implementation uses `malloc`, `realloc`, and related allocation functions for internal state and temporary buffers. If one of these allocations fails, `OUT_OF_MEMORY` calls `abort()`; allocation failure is therefore a process-fatal condition, not a recoverable error returned by the rules API. On embedded targets, the resulting halt or reset behavior depends on the platform runtime.
+
+Applications must not assume they can continue using the library after an allocation failure. Supporting recoverable out-of-memory errors would require a separate change to propagate allocation failures through the affected call chains and to roll back partially updated state; replacing `abort()` with a return alone would be unsafe because many call sites continue using the allocation result.
 
 ### Preparing
 

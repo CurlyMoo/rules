@@ -51,3 +51,5 @@ set(${PROJECT_NAME}_files ${src_files} CACHE INTERNAL "")
 
 add_executable(start main.cpp ${${PROJECT_NAME}_files} )
 
+enable_testing()
+add_test(NAME rules-regression COMMAND start)
