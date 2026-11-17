@@ -2100,7 +2100,7 @@ static int32_t bc_whatfirst(char **text, uint16_t pos, uint8_t token) {
   return has_paren;
 }
 
-static void bc_assign_slots(struct rules_t *obj) {
+static int8_t bc_assign_slots(struct rules_t *obj) {
   int32_t a = 0, c = 0;
   uint16_t start = 0, end = 0, tmp = 0;
   uint8_t vars = 0, min = 0, max = 0, changed = 0;
@@ -2117,7 +2117,7 @@ static void bc_assign_slots(struct rules_t *obj) {
 
     for(a=end;a<getval(obj->bc.nrbytes);a = bc_next(obj, a)) {
       if(a == -1) {
-        return;
+        return 0;
       }
       struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[a];
       if(max == 0) {
@@ -2172,95 +2172,117 @@ static void bc_assign_slots(struct rules_t *obj) {
     min = vars;
 
     /*
-     * Calculate minimum amount of
-     * NULL slots to store temporary
-     * variables
+     * Number the temporary results of this statement.
+     *
+     * Every operation that produces a result (a variable load, a math
+     * operation, a call that returns a value) carries the number of its
+     * position. They are handed a slot one by one, in the order of the
+     * operations: a result takes the lowest slot that no earlier result still
+     * needs, and the operations that read it get the same number. The numbers
+     * of the slots count down from vars; they are higher than every number of a
+     * position, so a number that is renamed can never be mistaken for a number
+     * that is not renamed yet.
+     *
+     * A slot is still needed behind an operation when
+     * - a later operation reads it, or
+     * - it was pushed as an argument and no call has taken the arguments yet.
+     *   A call takes everything that was pushed, and its result can use the slot
+     *   of an argument.
+     *
+     * The slot of an operand that is read for the last time by an operation is
+     * free for the result of that operation. An OP_TEST reads the first slot of
+     * the statement in front of it, so it is numbered like a result of its own.
+     * The order of the operations does not matter for the outcome, only the
+     * order in which results are made and read.
+     *
+     * min is the lowest number that is in use.
      */
+    if(max > 63) {
+      logprintf_P(F("ERROR: Expression too complex (%d)"), max);
+      return -1;
+    }
     for(a=start;a<=end;a = bc_next(obj, a)) {
       if(a == -1) {
         break;
       }
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
-
       int8_t d = (int8_t)getval(x->a);
-      if(!is_op_and_math(gettype(obj->bc.buffer[a])) &&
-         gettype(obj->bc.buffer[a]) != OP_GETVAL &&
-         gettype(obj->bc.buffer[a]) != OP_CLEAR &&
-         (gettype(obj->bc.buffer[a]) == OP_PUSH && (d < 0 || d >= min))) {
-        continue;
-      }
-      if(gettype(obj->bc.buffer[a]) == OP_CALL && getval(x->a) == 0) {
-        continue;
-      }
-      if(gettype(obj->bc.buffer[a]) == OP_SETVAL) {
+
+      if(!(gettype(x->type) == OP_GETVAL || is_op_and_math(gettype(x->type)) ||
+           ((gettype(x->type) == OP_CALL || gettype(x->type) == OP_TEST) && d > 0))) {
         continue;
       }
 
-      int32_t e = bc_before(a);
-      struct vm_top_t *z = NULL;
-      if(e >= 0) {
-        z = (struct vm_top_t *)&obj->bc.buffer[e];
-      }
-
-      if(z != NULL && gettype(x->type) == OP_CALL &&
-         gettype(z->type) == OP_PUSH &&
-         (int8_t)getval(z->a) >= min) {
-      } else if(gettype(x->type) != OP_GETVAL &&
-         (((int8_t)getval(x->b) >= vars || (int8_t)getval(x->c) >= vars))) {
-        vars = MAX((int8_t)getval(x->c), (int8_t)getval(x->b));
-      } else {
-        vars--;
-      }
-      min = MIN(vars, min);
-
-      if(gettype(obj->bc.buffer[a]) != OP_SETVAL &&
-         gettype(obj->bc.buffer[a]) != OP_CLEAR &&
-         !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(x->c) == 1)) {
-        setval(x->a, vars);
-      }
-
-      for(c=a;c<=end;c = bc_next(obj, c)) {
-        if(c == -1) {
-          break;
-        }
-        if(a == c) {
-          continue;
-        }
-        struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[c];
-        if(
-           gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-           gettype(obj->bc.buffer[c]) != OP_SETVAL &&
-           !(gettype(obj->bc.buffer[c]) == OP_PUSH && getval(z->c) == 1)) {
-          if((int8_t)getval(z->a) == d) {
-            setval(z->a, vars);
+      uint8_t s = 0;
+      int8_t n = 0;
+      int32_t k = 0, q = 0;
+      uint8_t busy = 1;
+      while(busy == 1) {
+        n = (int8_t)(vars - s);
+        busy = 0;
+        for(k=bc_next(obj, a);busy == 0 && k != -1 && k<=end;k = bc_next(obj, k)) {
+          struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
+          if(is_op_and_math(gettype(y->type))) {
+            busy = ((int8_t)getval(y->b) == n || (int8_t)getval(y->c) == n);
+          } else if(gettype(y->type) == OP_SETVAL) {
+            busy = ((int8_t)getval(y->b) == n);
+          } else if(gettype(y->type) == OP_PUSH && getval(y->c) == 0) {
+            busy = ((int8_t)getval(y->a) == n);
           }
         }
-        if(gettype(obj->bc.buffer[c]) != OP_GETVAL &&
-           gettype(obj->bc.buffer[c]) != OP_CALL &&
-           gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-           gettype(obj->bc.buffer[c]) != OP_PUSH) {
-          if((int8_t)getval(z->b) == d) {
-            setval(z->b, vars);
-          }
-          if((int8_t)getval(z->c) == d) {
-            if((int8_t)getval(z->b) == vars) {
-              if((int8_t)getval(z->a) == vars) {
-                if(gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-                   gettype(obj->bc.buffer[c]) != OP_SETVAL &&
-                   !(gettype(obj->bc.buffer[c]) == OP_PUSH && getval(z->c) == 1)) {
-                  setval(z->a, vars-1);
-                }
-              }
-              vars--;
-              min = MIN(vars, min);
-              if(gettype(obj->bc.buffer[a]) != OP_CLEAR &&
-                 gettype(obj->bc.buffer[a]) != OP_SETVAL &&
-                 !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(z->c) == 1)) {
-                setval(x->a, vars);
+        for(k=start;busy == 0 && k<a;k = bc_next(obj, k)) {
+          struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
+          if(gettype(y->type) == OP_PUSH && getval(y->c) == 0 && (int8_t)getval(y->a) == n) {
+            busy = 1;
+            for(q=bc_next(obj, k);q != -1 && q<=a;q = bc_next(obj, q)) {
+              if(gettype(obj->bc.buffer[q]) == OP_CALL) {
+                busy = 0;
+                break;
               }
             }
-            setval(z->c, vars);
+          }
+        }
+        if(busy == 1) {
+          s++;
+          /* the numbers of the slots must stay above the numbers of the positions */
+          if(vars - s <= max) {
+            logprintf_P(F("ERROR: Expression too complex (%d temporary results)"), s);
+            return -1;
+          }
+        }
+      }
+
+      setval(x->a, n);
+      min = MIN(min, (uint8_t)n);
+
+      /*
+       * Rename the operations that read this result, up to the next
+       * operation that makes a result with the same number of position.
+       */
+      for(k=bc_next(obj, a);k != -1 && k<=end;k = bc_next(obj, k)) {
+        struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
+        uint8_t type = gettype(y->type);
+        if(type == OP_GETVAL || is_op_and_math(type) ||
+           ((type == OP_CALL || type == OP_TEST) && (int8_t)getval(y->a) > 0)) {
+          if((int8_t)getval(y->a) == d) {
+            break;
+          }
+        }
+        if(is_op_and_math(type)) {
+          if((int8_t)getval(y->b) == d) {
+            setval(y->b, n);
+          }
+          if((int8_t)getval(y->c) == d) {
+            setval(y->c, n);
+          }
+        } else if(type == OP_SETVAL) {
+          if((int8_t)getval(y->b) == d) {
+            setval(y->b, n);
+          }
+        } else if(type == OP_PUSH && getval(y->c) == 0) {
+          if((int8_t)getval(y->a) == d) {
+            setval(y->a, n);
           }
         }
       }
@@ -2282,9 +2304,14 @@ static void bc_assign_slots(struct rules_t *obj) {
 
       tmp = bc_next(obj, a);
 
+      /*
+       * A pushed string is a number in the variable stack, not a temporary
+       * result: it must not reserve a heap slot (it was reserved, and never
+       * used, when its number was in the range of the temporaries).
+       */
       if(!is_op_and_math(gettype(obj->bc.buffer[a])) &&
          gettype(obj->bc.buffer[a]) != OP_GETVAL &&
-         (gettype(obj->bc.buffer[a]) == OP_PUSH && d < 0)) {
+         (gettype(obj->bc.buffer[a]) == OP_PUSH && (d < 0 || getval(x->c) == 1))) {
         continue;
       }
       if(a == end && gettype(obj->bc.buffer[a]) == OP_SETVAL) {
@@ -2297,9 +2324,12 @@ static void bc_assign_slots(struct rules_t *obj) {
         continue;
       }
       if(d >= min) {
-        if(tmp > 0 && gettype(obj->bc.buffer[a]) == OP_CALL &&
-           gettype(obj->bc.buffer[tmp]) != OP_CLEAR) {
-          offset++;
+        if(gettype(obj->bc.buffer[a]) == OP_CALL) {
+          /*
+           * The result of a call has its own number, and shares the slot of an
+           * argument only when that argument is not read anymore. No slot has
+           * to be skipped for it.
+           */
         } else if(gettype(obj->bc.buffer[a]) != OP_PUSH) {
           int16_t b = vm_val_pos((int8_t)getval(x->b));
           int16_t c = vm_val_pos((int8_t)getval(x->c));
@@ -2359,6 +2389,8 @@ static void bc_assign_slots(struct rules_t *obj) {
     }
     end = bc_next(obj, end);
   }
+
+  return 0;
 }
 
 static int16_t bc_find_math_dep(struct rules_t *obj, uint16_t start, uint16_t a) {
@@ -4336,7 +4368,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         if(type == TEOF) {
           bc_parent(obj, OP_RET, 0, 0, 0);
 
-          bc_assign_slots(obj);
+          if(bc_assign_slots(obj) < 0) {
+            return -1;
+          }
 
           loop = 0;
         } else if(type == TEND) {
