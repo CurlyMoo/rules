@@ -471,6 +471,74 @@ static int8_t lexer_parse_skip_characters(char *text, uint16_t len, uint16_t *po
   return 0;
 }
 
+/*
+ * A group that holds nothing but one constant, for example "(10)", "( 1.5 )",
+ * "(-3)", "('x')" or "((4))". Such a group is the same as the constant itself,
+ * so the tokenizer drops its parentheses.
+ */
+static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
+  uint16_t i = pos, layers = 0, digits = 0;
+  char c = 0;
+
+  while(i < len && getval(text[i]) == '(') {
+    layers++;
+    i++;
+    while(i < len && isspace(getval(text[i]))) {
+      i++;
+    }
+  }
+  if(layers == 0 || i >= len) {
+    return 0;
+  }
+  c = getval(text[i]);
+  if(c == '\'' || c == '"') {
+    i++;
+    while(i < len && getval(text[i]) != c) {
+      if(getval(text[i]) == '\\' && i+1 < len) {
+        i++;
+      }
+      i++;
+    }
+    if(i >= len) {
+      return 0;
+    }
+    i++;
+  } else if(tolower(c) == 'n' && i+3 < len && tolower(getval(text[i+1])) == 'u' &&
+            tolower(getval(text[i+2])) == 'l' && tolower(getval(text[i+3])) == 'l' &&
+            lexer_keyword_end(text, len, i+4)) {
+    i += 4;
+  } else {
+    if(c == '-') {
+      i++;
+    }
+    while(i < len && isdigit(getval(text[i]))) {
+      i++;
+      digits++;
+    }
+    if(i < len && getval(text[i]) == '.') {
+      i++;
+      while(i < len && isdigit(getval(text[i]))) {
+        i++;
+        digits++;
+      }
+    }
+    if(digits == 0) {
+      return 0;
+    }
+  }
+  while(layers > 0) {
+    while(i < len && isspace(getval(text[i]))) {
+      i++;
+    }
+    if(i >= len || getval(text[i]) != ')') {
+      return 0;
+    }
+    i++;
+    layers--;
+  }
+  return 1;
+}
+
 static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len) {
   uint16_t i = 0, nr = 0;
   uint8_t loop = 1;
@@ -1219,8 +1287,9 @@ static int8_t rule_prepare(char **text,
       setval((*text)[tpos], TCOMMA); tpos++;
       pos++;
     } else if(current == '(') {
-      if((pos+2 < *len && getval((*text)[pos+2]) != ')') ||
-         (l_func_pos == pos)) {
+      if((l_func_pos == pos) ||
+         (pos+2 < *len && getval((*text)[pos+2]) != ')' &&
+          lexer_const_group((*text), *len, pos) == 0)) {
         nrtokens++;
         setval((*text)[tpos], LPAREN); tpos++;
         l_lparen_pos = pos;
@@ -5600,7 +5669,13 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         return -1;
         /* LCOV_EXCL_STOP*/
       }
-      if(rules_gettop() == 1 && a != 4) {
+      /*
+       * A call without a result slot has "a" 0. That also maps to heap offset 4,
+       * which is the offset of the first heap slot (-1), so the offset can't be
+       * used to tell the two apart: the result of the first call of a rule,
+       * for example "$s = concat('x', 'y');", was dropped.
+       */
+      if(rules_gettop() == 1 && (int8_t)getval(node->a) != 0) {
         switch(rules_type(-1)) {
           case VNULL: {
             struct vm_vnull_t *upd = (struct vm_vnull_t *)&obj->heap->buffer[a];
