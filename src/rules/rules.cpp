@@ -361,6 +361,27 @@ static uint8_t lexer_keyword_end(char *text, uint16_t len, uint16_t pos) {
            current == '_');
 }
 
+/*
+ * Names (events) are stored as plain characters in the token buffer and are
+ * terminated by the type byte of the next token. lexer_peek() therefore only
+ * accepts printable characters in them, so reject anything else, and an empty
+ * name, before it desynchronizes the token stream.
+ */
+static uint8_t lexer_valid_name(char *text, uint16_t start, uint16_t end) {
+  uint16_t i = 0;
+
+  if(end <= start) {
+    return 0;
+  }
+  for(i=start;i<end;i++) {
+    unsigned char c = getval(text[i]);
+    if(c <= 32 || c >= 127) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static uint16_t lexer_parse_string(char *text, uint16_t len, uint16_t *pos) {
   if(*pos >= len) {
     return 0;
@@ -1076,6 +1097,11 @@ static int8_t rule_prepare(char **text,
 
       pos+=6;
     } else if(tolower(current) == 'o' && tolower(next) == 'n' && lexer_keyword_end((*text), *len, pos+2)) {
+      if(nrtokens > 0) {
+        /* The 'on' keyword can only start a rule, it is not a call */
+        logprintf_P(F("ERROR: 'on' is only allowed at the start of a rule"));
+        return -1;
+      }
       do_test = 0;
       nrtokens++;
       pos+=2;
@@ -1084,6 +1110,11 @@ static int8_t rule_prepare(char **text,
       }
       uint16_t s = pos;
       lexer_parse_string((*text), *len, &pos);
+
+      if(!lexer_valid_name((*text), s, pos)) {
+        logprintf_P(F("ERROR: missing or invalid event name after 'on'"));
+        return -1;
+      }
 
       if(ctx == TCEVENT || ctx == TTHEN) {
         logprintf_P(F("ERROR: nested 'on' block"));
@@ -1412,6 +1443,12 @@ static int8_t rule_prepare(char **text,
         }
         int16_t s = pos;
         lexer_parse_string((*text), *len, &pos);
+
+        if(!lexer_valid_name((*text), s, pos)) {
+          logprintf_P(F("ERROR: invalid event name"));
+          FREE(cpy);
+          return -1;
+        }
 
         {
           uint16_t len = pos - s;
@@ -3383,6 +3420,12 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           logprintf_P(F("ERROR: Expected '=' after a variable at the start of a statement (%d)"), pos);
           return -1;
         }
+        if(type == TASSIGN &&
+           !(prev == TVAR && (pos == 1 || prevprev == TTHEN || prevprev == TSEMICOLON || prevprev == TELSE || prevprev == TEND))) {
+          /* An assignment is only valid directly after the variable at the start of a statement. */
+          logprintf_P(F("ERROR: Unexpected '=' (%d)"), pos);
+          return -1;
+        }
         if(type == TSEMICOLON) {
           switch(prev) {
             case TTHEN:
@@ -3400,6 +3443,14 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
         if(type == RPAREN && prev == LPAREN && prevprev == TFUNCTION) {
           logprintf_P(F("ERROR: Function call without arguments (%d)"), pos);
+          return -1;
+        }
+        if(type == RPAREN && prev == LPAREN && prevprev != TEVENT) {
+          /*
+           * Only an event call can have empty parentheses. A group such as
+           * "(\n )" would otherwise reach the parser without an expression.
+           */
+          logprintf_P(F("ERROR: Empty parentheses (%d)"), pos);
           return -1;
         }
         if(type == TTHEN && prev != TEVENT && operand_end == 0) {
