@@ -2198,9 +2198,10 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
      *
      * A slot is still needed behind an operation when
      * - a later operation reads it, or
-     * - it was pushed as an argument and no call has taken the arguments yet.
-     *   A call takes everything that was pushed, and its result can use the slot
-     *   of an argument.
+     * - it holds a result that can be a string, and it was pushed as an argument
+     *   and no call has taken the arguments yet. A call takes everything that
+     *   was pushed, and its result can use the slot of an argument. The result
+     *   of a math operation is a number: a push copies it, so it is free again.
      *
      * The slot of an operand that is read for the last time by an operation is
      * free for the result of that operation. An OP_TEST reads the first slot of
@@ -2251,6 +2252,24 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
             for(q=bc_next(obj, k);q != -1 && q<=a;q = bc_next(obj, q)) {
               if(gettype(obj->bc.buffer[q]) == OP_CALL) {
                 busy = 0;
+                break;
+              }
+            }
+            /*
+             * The result of a math operation is a number, and a push copies a
+             * number to the stack: its slot is free behind the push. The other
+             * results can be a string, and a pushed string points to its slot
+             * until a call has taken it. The result in the slot is the last one
+             * that was made in front of the push.
+             */
+            for(q=bc_before(k);busy == 1 && q != -1 && q>=start;q = bc_before(q)) {
+              struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[q];
+              if((gettype(z->type) == OP_GETVAL || is_op_and_math(gettype(z->type)) ||
+                  ((gettype(z->type) == OP_CALL || gettype(z->type) == OP_TEST) && (int8_t)getval(z->a) > 0)) &&
+                 (int8_t)getval(z->a) == n) {
+                if(is_op_and_math(gettype(z->type))) {
+                  busy = 0;
+                }
                 break;
               }
             }
