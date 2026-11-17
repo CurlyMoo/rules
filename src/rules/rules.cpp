@@ -1555,7 +1555,20 @@ static int16_t vm_val_pos(int8_t pos) {
   }
 }
 
-static int32_t vm_val_posr(int8_t pos) {
+/*
+ * The offset of a value in the heap is a number of bytes, not a slot number.
+ * It was passed as an int8_t, so from the 32nd heap slot on (offset 128) the
+ * offset wrapped around to a negative number and the slot number came out
+ * positive: a constant then looked like the result of a math operation, and
+ * the bytecode of the rule was wrong ("FATAL: Internal error in rule_run_impl"
+ * for a sum of 31 different numbers, or a rotation that never ended).
+ *
+ * The slot number is stored in one byte of the bytecode: slot -128 is the
+ * last one that can be addressed.
+ */
+#define VM_HEAP_SLOT_MIN INT8_MIN
+
+static int32_t vm_val_posr(int16_t pos) {
   return ((pos-4)/rule_max_var_bytes()*-1)-1;
 }
 
@@ -2348,6 +2361,10 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
         }
         first = 0, changed = 0;
         e = vm_val_posr(e);
+        if(e < VM_HEAP_SLOT_MIN) {
+          logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+          return -1;
+        }
 
         for(c=start;c<=end;c = bc_next(obj, c)) {
           if(c == -1) {
@@ -2752,6 +2769,10 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
           heap_in = vm_heap_push(obj, a, text, start, len, 0);
         }
         heap_in = vm_val_posr(heap_in);
+        if(heap_in < VM_HEAP_SLOT_MIN) {
+          logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+          return -1;
+        }
         bc_in = heap_in;
       }
       (*pos)++;
@@ -2815,6 +2836,10 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
               d = vm_heap_push(obj, c, text, start, len, 0);
             }
             d = vm_val_posr(d);
+            if(d < VM_HEAP_SLOT_MIN) {
+              logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+              return -1;
+            }
           }
         } break;
         default: {
@@ -3761,6 +3786,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 a = vm_heap_push(obj, type, text, start, len, 0);
               }
               a = vm_val_posr(a);
+              if(a < VM_HEAP_SLOT_MIN) {
+                logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+                return -1;
+              }
             }
           }
 
