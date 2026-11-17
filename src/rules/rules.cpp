@@ -3508,6 +3508,14 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           logprintf_P(F("ERROR: Operator without left operand (%d)"), pos);
           return -1;
         }
+        if((type == TOPERATOR && prev == TSTRING) || (type == TSTRING && prev == TOPERATOR)) {
+          /*
+           * Operators only work on numbers. A string literal next to one
+           * would only fail when the rule runs, deep inside the VM.
+           */
+          logprintf_P(F("ERROR: Operators do not support strings (%d)"), pos);
+          return -1;
+        }
       }
 
       /*
