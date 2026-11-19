@@ -2816,6 +2816,18 @@ rule: on foo then if $a != 'x' || $b == 1 then $b = 1; end end
 validate: 0 ~
 run: 0 ~
 
+rule: if 1 == 1 then $a = round; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max; $b = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $a = round + 1; end
+validate: 0 ~
+run: 0 ~
+
 rule: if 1 == 1 then $a = 999999999999999999999999999999999999999999999999999999999999.1; end
 validate: 0 ~
 run: 0 ~

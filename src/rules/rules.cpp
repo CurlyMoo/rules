@@ -1425,6 +1425,21 @@ static int8_t rule_prepare(char **text,
       }
 
       if((len1 = is_function((*text), &pos, b)) > -1) {
+        /*
+         * A function name without arguments, as in "$a = round;", would be
+         * counted as a call below but is not one.
+         */
+        {
+          uint16_t q = pos + b;
+          while(q < *len && isspace(getval((*text)[q]))) {
+            q++;
+          }
+          if(q >= *len || getval((*text)[q]) != '(') {
+            logprintf_P(F("ERROR: Function '%s' needs parentheses"), cpy);
+            FREE(cpy);
+            return -1;
+          }
+        }
         *heapsize += sizeof(struct vm_vnull_t);
         *bcsize += sizeof(struct vm_top_t);
         *bcsize += sizeof(struct vm_top_t);
