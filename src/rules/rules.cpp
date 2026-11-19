@@ -1994,12 +1994,40 @@ void rules_pushstring(char *str) {
   FREE(val);
 }
 
+/*
+ * The host usually passes the pointer it got from rules_tostring(), which is
+ * the string of the entry itself. Comparing pointers is much cheaper than
+ * comparing the contents of every entry.
+ */
+static int32_t varstack_find_ptr(const char *str) {
+  uint32_t a = varstack->nrbytes;
+  for(uint32_t i=0;i<a;i++) {
+    if(gettype(varstack->buffer[i]) == VCHAR) {
+      struct vm_vchar_t *old = (struct vm_vchar_t *)&varstack->buffer[i];
+      if(old->value == str) {
+        return i;
+      }
+      i += sizeof(struct vm_vchar_t)-1;
+    }
+  }
+  return -1;
+}
+
+static int32_t varstack_find_str(const char *str) {
+  int32_t c = varstack_find_ptr(str);
+  if(c == -1) {
+    /* A copy of the string, so compare the contents. */
+    c = varstack_find((char **)&str, 0, strlen(str));
+  }
+  return c;
+}
+
 void rules_ref(const char *str) {
   /* rules_tostring() returns NULL when the stack doesn't hold a string */
   if(str == NULL || varstack == NULL) {
     return;
   }
-  int32_t c = varstack_find((char **)&str, 0, strlen(str));
+  int32_t c = varstack_find_str(str);
   if(c == -1) {
     return;
   }
@@ -2014,7 +2042,7 @@ void rules_unref(const char *str) {
   if(str == NULL || varstack == NULL) {
     return;
   }
-  int32_t c = varstack_find((char **)&str, 0, strlen(str));
+  int32_t c = varstack_find_str(str);
   if(c == -1) {
     return;
   }

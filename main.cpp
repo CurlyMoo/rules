@@ -252,6 +252,17 @@ static int8_t vm_value_set(struct rules_t *obj) {
       array->val.s = rules_tostring(-1);
       array->type = VCHAR;
       rules_ref(array->val.s);
+      if(array->val.s != NULL && strcmp(key, "$cp") == 0) {
+        /*
+         * A host that passes a copy of the string instead of the pointer it got
+         * from rules_tostring(): found by content, the net effect is nothing.
+         */
+        char *copy = (char *)MALLOC(strlen(array->val.s)+1);
+        strcpy(copy, array->val.s);
+        rules_ref(copy);
+        rules_unref(copy);
+        FREE(copy);
+      }
 
 #ifdef DEBUG
       printf("%s %s = %s\n", __FUNCTION__, array->key, array->val.s);
