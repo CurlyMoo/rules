@@ -286,6 +286,11 @@ static int8_t vm_value_get(struct rules_t *obj) {
 
   const char *key = rules_tostring(-1);
 
+  /* A host that has no value for a name and returns without pushing one. */
+  if(strcmp(key, "$nopush") == 0) {
+    return 0;
+  }
+
   if(table == NULL) {
     if(strcmp(key, "$a") == 0) {
       rules_pushinteger(1);

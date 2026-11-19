@@ -5437,7 +5437,19 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
     vm_stack_push(b, &varstack->buffer[b]);
 
-    rule_options.vm_value_get(obj);
+    {
+      uint8_t top = rules_gettop();
+      rule_options.vm_value_get(obj);
+      /*
+       * The callback must push exactly one value on top of the name. A host
+       * that has nothing to return for a known name (a sensor that is not
+       * there, a topic without data) may return without pushing anything. That
+       * is the same as no value, so it becomes NULL instead of an error.
+       */
+      if(rules_gettop() == top) {
+        rules_pushnil();
+      }
+    }
 
 #if RULES_VALIDATE_BYTECODE
     /* LCOV_EXCL_START*/

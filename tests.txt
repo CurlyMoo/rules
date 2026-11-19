@@ -2194,6 +2194,14 @@ rule: if 1 == 1 then $s = concat($b, 'y'); end
 validate: 172 [1]$s = 2y
 run: 172 [1]$s = 2y
 
+rule: if 1 == 1 then $a = $nopush; end
+validate: 131 [1]$a = NULL
+run: 131 [1]$a = NULL
+
+rule: if 1 == 1 then $a = $nopush + 1; $b = max($nopush, 2); end
+validate: 178 [1]$a = NULL[1]$b = 2
+run: 178 [1]$a = NULL[1]$b = 2
+
 rule: on foo($a) then $l = 5; $m = (1 + 1); end
 validate: 169 [1]$a = NULL[1]$l = 5[1]$m = 2
 run: 169 [1]$a = NULL[1]$l = 5[1]$m = 2
