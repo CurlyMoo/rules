@@ -49,7 +49,20 @@ add_subdirectory(src)
 
 set(${PROJECT_NAME}_files ${src_files} CACHE INTERNAL "")
 
-add_executable(start main.cpp ${${PROJECT_NAME}_files} )
+# The unit tests are written in tests.txt and generated into tests.h
+find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+if(NOT PYTHON3_EXECUTABLE)
+  message(FATAL_ERROR "python3 is required to generate tests.h")
+endif()
+
+add_custom_command(
+  OUTPUT ${PROJECT_SOURCE_DIR}/tests.h
+  COMMAND ${PYTHON3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/gen_tests.py ${PROJECT_SOURCE_DIR}/tests.txt ${PROJECT_SOURCE_DIR}/tests.h
+  DEPENDS ${PROJECT_SOURCE_DIR}/tests.txt ${PROJECT_SOURCE_DIR}/gen_tests.py
+  COMMENT "Generating tests.h from tests.txt"
+  VERBATIM)
+
+add_executable(start main.cpp ${PROJECT_SOURCE_DIR}/tests.h ${${PROJECT_NAME}_files} )
 
 enable_testing()
 add_test(NAME rules-regression COMMAND start)
