@@ -16,6 +16,7 @@
 #include <math.h>
 
 #include "../../common/uint32float.h"
+#include "../rounding.h"
 #include "../../common/log.h"
 #include "../../common/mem.h"
 #include "../function.h"
@@ -79,7 +80,7 @@ int8_t rule_function_round_callback(void) {
   }
   rules_remove(nr--);
 
-  if(modff(x, &z) == 0) {
+  if(modff(x, &z) == 0 && rules_round_result_fits_int((double)x)) {
 #ifdef DEBUG
     printf("\tround = %d\n", (int)roundf(x));
 #endif

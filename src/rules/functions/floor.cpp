@@ -17,11 +17,12 @@
 
 #include "../../common/uint32float.h"
 #include "../../common/log.h"
+#include "../rounding.h"
 #include "../function.h"
 #include "../rules.h"
 
 int8_t rule_function_floor_callback(void) {
-  float x = 0, z = 0;
+  float x = 0;
   uint8_t nr = rules_gettop();
 
   if(nr > 1) {
@@ -54,16 +55,21 @@ int8_t rule_function_floor_callback(void) {
   }
   rules_remove(nr--);
 
-  if(modff(x, &z) == 0) {
-#ifdef DEBUG
-    printf("\tfloor = %d\n", (int)x);
-#endif
-    rules_pushinteger(x);
+  /* Avoid undefined behavior when converting an out-of-range float to int. */
+  double result = (double)floorf(x);
+  if(!isfinite(result)) {
+    logprintf_P(F("ERROR: floor result is not finite"));
+    rules_pushnil();
+    return -1;
+  }
+
+  if(!rules_round_result_fits_int(result)) {
+    rules_pushfloat((float)result);
   } else {
 #ifdef DEBUG
-    printf("\tfloor = %d\n", (int)floorf(x));
+    printf("\tfloor = %d\n", (int)result);
 #endif
-    rules_pushinteger((int)floorf(x));
+    rules_pushinteger((int)result);
   }
 
   return 0;

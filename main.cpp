@@ -27,6 +27,7 @@
 #include "src/common/mem.h"
 #include "src/common/strnicmp.h"
 #include "src/common/uint32float.h"
+#include "src/rules/rounding.h"
 #include "src/rules/rules.h"
 #include "src/rules/stack.h"
 
@@ -1409,6 +1410,16 @@ static int test_callback_failure_stack(void) {
   return failed;
 }
 
+static void test_rounding_int_range(void) {
+  assert(rules_round_result_fits_int((double)RULES_INTEGER_MIN));
+  assert(rules_round_result_fits_int((double)RULES_INTEGER_MAX));
+  assert(!rules_round_result_fits_int((double)RULES_INTEGER_MIN - 1.0));
+  assert(!rules_round_result_fits_int((double)RULES_INTEGER_MAX + 1.0));
+  assert(!rules_round_result_fits_int(INFINITY));
+  assert(!rules_round_result_fits_int(-INFINITY));
+  assert(!rules_round_result_fits_int(NAN));
+}
+
 static int test_ref_null(void) {
   /* No varstack allocated at this point, and a NULL string: must be a no-op */
   rules_ref(NULL);
@@ -1419,6 +1430,7 @@ static int test_ref_null(void) {
 }
 
 int main(void) {
+  test_rounding_int_range();
   int nrtests = sizeof(unittests)/sizeof(unittests[0]), i = 0;
 
   unsigned char *mempool = (unsigned char *)MALLOC(MEMPOOL_SIZE*2);

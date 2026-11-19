@@ -12,6 +12,10 @@ rule: if $a > $b then $a = 6; end
 validate: 134 [1]$a = 6
 run: 134
 
+rule: if 1 == 1 then $a = $a * 1000000 * 1000000; end
+validate: 119 [1]$a = 1e+12
+run: 119 [1]$a = 1e+12
+
 rule: if 1 + 2 / 3 - 4 == 5 then $a = 6; end
 validate: 135 [1]$a = 6
 run: 135
@@ -1957,6 +1961,15 @@ run: 111 [1]$a = 1
 run: 179 [1]$a = 1
 run: 227 [1]$a = 1
 
+# print() must safely handle a string at the expected boundary.
+rule: if 1 == 1 then print('${STRING_255}'); $afterprint = 7; end
+validate: 400 [1]$afterprint = 7
+run: 400 [1]$afterprint = 7
+
+rule: if (1 == 1)then $a = 1; end
+validate: 103 [1]$a = 1
+run: 103 [1]$a = 1
+
 # Boundary regressions for print/concat and round precision.
 rule: if 1 == 1 then print('${STRING_127}', '${STRING_128}'); $after = 7; end
 validate: 416 [1]$after = 7
@@ -2664,6 +2677,10 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 3 == 3 then $a = 16777216; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 3 == 3 then $a = 8388608; end
 validate: 0 ~
 run: 0 ~
 

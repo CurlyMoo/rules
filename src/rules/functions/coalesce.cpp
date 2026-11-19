@@ -17,6 +17,7 @@
 
 #include "../../common/uint32float.h"
 #include "../../common/log.h"
+#include "../rounding.h"
 #include "../function.h"
 #include "../rules.h"
 
@@ -57,7 +58,7 @@ int8_t rule_function_coalesce_callback(void) {
 #endif
       rules_pushstring((char *)a);
   } else {
-    if(modff(x, &z) == 0) {
+    if(modff(x, &z) == 0 && rules_round_result_fits_int((double)x)) {
 #ifdef DEBUG
       printf("\tcoalesce = %d\n", (int)x);
 #endif

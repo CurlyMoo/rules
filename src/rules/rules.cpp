@@ -36,6 +36,7 @@
 #include "../common/strnicmp.h"
 #include "rules.h"
 #include "operator.h"
+#include "integer.h"
 #include "function.h"
 
 #define EPSILON 0.000001f
@@ -658,7 +659,10 @@ static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16
       } break;
       /* LCOV_EXCL_START*/
       default: {
-        logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+        /*
+         * Only reachable with a token stream that is not valid.
+         */
+        logprintf_P(F("ERROR: Invalid token in rule"));
         return -1;
       } break;
       /* LCOV_EXCL_STOP*/
@@ -1149,7 +1153,7 @@ static int8_t rule_prepare(char **text,
            */
           setval((*text)[tpos], VINTEGER); tpos++;
           x = (uint32_t)var;
-          if((var < 0 && var < -8388608) || (var > 0 && var > 16777215)) {
+          if((var < 0 && var < RULES_INTEGER_MIN) || (var > RULES_INTEGER_MAX)) {
             logprintf_P(F("FATAL: Integer %g is out of range"), __FUNCTION__, __LINE__, (double)var);
             return -1;
           }
@@ -1946,8 +1950,8 @@ int rules_tointeger(int8_t pos) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
       }
 
       return val;
@@ -5138,8 +5142,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         x = ((float)(val*-1))*-1;
       } else {
         x = (float)val;
@@ -5191,8 +5195,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         y = ((float)(val*-1))*-1;
       } else {
         y = (float)val;
@@ -5372,7 +5376,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         }
       }
 #endif
-      if(modff(var, &nr) == 0) {
+      if(modff(var, &nr) == 0 && var >= -8388608.0f && var <= 8388607.0f) {
         struct vm_vinteger_t *value = (struct vm_vinteger_t *)&obj->heap->buffer[a];
         setval(value->type, VINTEGER);
         setval(value->value[0], ((uint32_t)var >> 16) & 0xFF);
@@ -5444,8 +5448,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         x = ((float)(val*-1))*-1;
       } else {
         x = (float)val;
@@ -5631,8 +5635,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
           /*
            * Correctly restore sign
            */
-          if(val & 0x800000) {
-            val |= 0xFF000000;
+          if(val & RULES_INTEGER_SIGN_BIT) {
+            val |= RULES_INTEGER_SIGN_EXTEND_MASK;
           }
           printf("%s = %d\n", (const char *)var->value, val);
         } break;
@@ -5964,8 +5968,8 @@ static void print_heap(struct rules_t *obj) {
         /*
          * Correctly restore sign
          */
-        if(val & 0x800000) {
-          val |= 0xFF000000;
+        if(val & RULES_INTEGER_SIGN_BIT) {
+          val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         }
 
         printf("VINTEGER\t%d\n", val);
@@ -6034,8 +6038,8 @@ static void print_stack(struct rules_t *obj) {
         /*
          * Correctly restore sign
          */
-        if(val & 0x800000) {
-          val |= 0xFF000000;
+        if(val & RULES_INTEGER_SIGN_BIT) {
+          val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         }
 
         printf("VINTEGER\t%d\n", val);
