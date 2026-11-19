@@ -545,7 +545,8 @@ static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
  * parser asks for one token after the other, so the walk would start again at
  * the first token every time. The position behind the last token that was found
  * is remembered, and the next call continues there when it asks for the same
- * token or one further on.
+ * token or one further on. The parser also looks at the token in front of the
+ * one it just asked for, so the start of that token is remembered too.
  *
  * Only the position is kept, no token data. It stays right as long as the tokens
  * in front of it keep their size, which is true while the tokens are made and
@@ -554,23 +555,46 @@ static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
  */
 static struct {
   char *text;
-  uint16_t nr;
-  uint16_t pos;
-} peek_cache = { NULL, 0, 0 };
+  /*
+   * Two entries: the position behind the token that was asked for, and the
+   * position of the token in front of that one. The parser often asks for a
+   * token and then for the one before it, which the second entry answers
+   * without a walk from the first token. "last" is where the token in front of
+   * "pos" starts, or 0xFFFF when that is not known.
+   */
+  uint16_t nr[2];
+  uint16_t pos[2];
+  uint16_t last[2];
+} peek_cache = { NULL, { 0, 0xFFFF }, { 0, 0 }, { 0xFFFF, 0xFFFF } };
 
 static void lexer_peek_reset(void) {
   peek_cache.text = NULL;
-  peek_cache.nr = 0;
-  peek_cache.pos = 0;
+  peek_cache.nr[0] = 0;
+  peek_cache.nr[1] = 0xFFFF;
+  peek_cache.pos[0] = 0;
+  peek_cache.pos[1] = 0;
+  peek_cache.last[0] = 0xFFFF;
+  peek_cache.last[1] = 0xFFFF;
 }
 
 static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len, uint8_t cached) {
   uint16_t i = 0, nr = 0;
   uint8_t loop = 1;
 
-  if(cached == 1 && peek_cache.text == *text && peek_cache.nr <= skip) {
-    i = peek_cache.pos;
-    nr = peek_cache.nr;
+  /*
+   * "last" is where the token in front of the one that is read next starts.
+   */
+  uint16_t last = 0xFFFF;
+  if(cached == 1 && peek_cache.text == *text) {
+    if(peek_cache.nr[0] <= skip) {
+      i = peek_cache.pos[0];
+      nr = peek_cache.nr[0];
+      last = peek_cache.last[0];
+    } else if(peek_cache.nr[1] <= skip) {
+      i = peek_cache.pos[1];
+      nr = peek_cache.nr[1];
+      last = peek_cache.last[1];
+    }
   }
 
   while(loop) {
@@ -670,11 +694,25 @@ static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16
     if(skip == nr++) {
       if(*type != TEOF && cached == 1) {
         peek_cache.text = *text;
-        peek_cache.nr = nr;
-        peek_cache.pos = i;
+        peek_cache.nr[0] = nr;
+        peek_cache.pos[0] = i;
+        peek_cache.last[0] = *start;
+        if(nr == 1) {
+          /* The first token starts at 0 and nothing is in front of it. */
+          peek_cache.nr[1] = 0;
+          peek_cache.pos[1] = 0;
+          peek_cache.last[1] = 0xFFFF;
+        } else if(last != 0xFFFF) {
+          peek_cache.nr[1] = nr-2;
+          peek_cache.pos[1] = last;
+          peek_cache.last[1] = 0xFFFF;
+        } else {
+          peek_cache.nr[1] = 0xFFFF;
+        }
       }
       return i;
     }
+    last = *start;
   }
   return -1;
 }
