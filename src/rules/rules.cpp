@@ -723,7 +723,10 @@ static int32_t varstack_find(char **text, uint16_t start, uint16_t len) {
   for(i=0;i<a;i++) {
     if(gettype(varstack->buffer[i]) == VCHAR) {
       struct vm_vchar_t *old = (struct vm_vchar_t *)&varstack->buffer[i];
-      if(len == old->len) {
+      /*
+       * A released entry has no string anymore and must not match an empty one.
+       */
+      if(len == old->len && old->value != NULL) {
         for(x=0;x<len;x++) {
           if(getval(old->value[x]) != getval((*text)[start+x])) {
             break;
@@ -793,6 +796,16 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
     }
   }
 
+  if(i != -1 && value->value != NULL) {
+    /*
+     * A recycled entry still owns the string of its previous use.
+     */
+#if defined(DEBUG) || defined(COVERALLS)
+    memused -= getval(value->len)+1;
+#endif
+    FREE(value->value);
+    value->value = NULL;
+  }
   if((value->value = (char *)MALLOC(len+1)) == NULL) {
     OUT_OF_MEMORY;
   }
@@ -1713,6 +1726,41 @@ static int8_t rule_prepare(char **text,
   return 0;
 }
 
+/*
+ * Reference counting of strings. A string that is returned by a function or
+ * read from a variable is referenced by every stack entry and every heap slot
+ * that points to it. The string is released when the last reference is
+ * dropped, so a string that is still needed can't be recycled by the next
+ * function call, as in concat(concat('x', 1), concat('y', 2)).
+ */
+static void varstack_ref_at(uint16_t pos) {
+  if(varstack == NULL || (uint32_t)pos + sizeof(struct vm_vchar_t) > getval(varstack->nrbytes)) {
+    return;
+  }
+  struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[pos];
+  if(gettype(varstack->buffer[pos]) == VCHAR && getval(node->fixed) == 0 && getval(node->ref) < 255) {
+    setval(node->ref, getval(node->ref)+1);
+  }
+}
+
+static void varstack_unref_at(uint16_t pos) {
+  if(varstack == NULL || (uint32_t)pos + sizeof(struct vm_vchar_t) > getval(varstack->nrbytes)) {
+    return;
+  }
+  struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[pos];
+  if(gettype(varstack->buffer[pos]) == VCHAR && getval(node->fixed) == 0 && getval(node->ref) > 0) {
+    setval(node->ref, getval(node->ref)-1);
+    if(getval(node->ref) == 0) {
+#if defined(DEBUG) || defined(COVERALLS)
+      memused -= getval(node->len)+1;
+#endif
+      FREE(node->value);
+      node->value = NULL;
+      setval(node->len, 0);
+    }
+  }
+}
+
 static uint32_t vm_stack_push(uint16_t pos, unsigned char *in) {
   uint8_t type = 0, i = 0;
   uint16_t size = 0, ret = 0;
@@ -1738,9 +1786,14 @@ static uint32_t vm_stack_push(uint16_t pos, unsigned char *in) {
     struct vm_vptr_t *value = (struct vm_vptr_t *)&stack->buffer[ret];
     setval(value->type, VPTR);
     setval(value->value, pos/sizeof(struct vm_top_t));
+    varstack_ref_at(pos);
   } else {
     for(i=0;i<4;i++) {
       setval(stack->buffer[ret+i], getval(in[i]));
+    }
+    if(type == VPTR) {
+      /* The result of a call that is kept in a heap slot. */
+      varstack_ref_at(getval(((struct vm_vptr_t *)in)->value)*sizeof(struct vm_top_t));
     }
   }
 
@@ -1755,6 +1808,10 @@ static uint16_t vm_stack_del(uint16_t idx) {
 
   uint16_t ret = rule_max_var_bytes(), i = 0;
   uint16_t nrbytes = getval(stack->nrbytes);
+  if(getval(stack->buffer[idx]) == VPTR) {
+    struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[idx];
+    varstack_unref_at(getval(node->value)*sizeof(struct vm_top_t));
+  }
   for(i=0;i<nrbytes-idx-ret;i++) {
     setval(stack->buffer[idx+i], getval(stack->buffer[idx+ret+i]));
   }
@@ -1765,6 +1822,65 @@ static uint16_t vm_stack_del(uint16_t idx) {
   setval(stack->bufsize, MAX(getval(stack->bufsize), nrbytes));
 
   return ret;
+}
+
+/*
+ * Empty the stack and drop the references of the strings on it.
+ */
+static void vm_stack_clear(void) {
+  uint16_t size = getval(stack->nrbytes);
+  for(uint16_t i=4;i<size;i+=rule_max_var_bytes()) {
+    if(getval(stack->buffer[i]) == VPTR) {
+      struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[i];
+      varstack_unref_at(getval(node->value)*sizeof(struct vm_top_t));
+    }
+  }
+  memset(stack->buffer, 0, getval(stack->bufsize));
+  setval(stack->nrbytes, 4);
+}
+
+/*
+ * A heap slot that holds the string result of a call references that string
+ * until the slot is overwritten. The new string is referenced first, because
+ * it can be the string the slot already points to.
+ */
+static void vm_heap_setptr(struct vm_vptr_t *slot, uint16_t value) {
+  uint8_t oldtype = gettype(slot->type);
+  uint16_t oldvalue = getval(slot->value);
+  varstack_ref_at(value*sizeof(struct vm_top_t));
+  if(oldtype == VPTR) {
+    varstack_unref_at(oldvalue*sizeof(struct vm_top_t));
+  }
+  setval(slot->type, VPTR);
+  setval(slot->value, value);
+}
+
+/*
+ * Drop the strings the heap slots of a rule that is done still reference.
+ */
+static void vm_heap_release(struct rules_t *obj) {
+  uint16_t size = getval(obj->heap->nrbytes);
+  for(uint16_t i=4;i<size;i+=rule_max_var_bytes()) {
+    if(gettype(obj->heap->buffer[i]) == VPTR) {
+      struct vm_vptr_t *slot = (struct vm_vptr_t *)&obj->heap->buffer[i];
+      varstack_unref_at(getval(slot->value)*sizeof(struct vm_top_t));
+      setval(slot->type, VNULL);
+      setval(slot->value, 0);
+    }
+  }
+}
+
+/*
+ * A heap slot is reused for the result of other operations. Drop the string it
+ * references before that value is overwritten.
+ */
+static void vm_heap_drop(struct rules_t *obj, uint16_t a) {
+  if(gettype(obj->heap->buffer[a]) == VPTR) {
+    struct vm_vptr_t *slot = (struct vm_vptr_t *)&obj->heap->buffer[a];
+    varstack_unref_at(getval(slot->value)*sizeof(struct vm_top_t));
+    setval(slot->type, VNULL);
+    setval(slot->value, 0);
+  }
 }
 
 static int16_t vm_val_pos(int8_t pos) {
@@ -5077,16 +5193,14 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     memcpy(&jmptbl, &tmp, sizeof(tmp));
   }
 
-  memset(stack->buffer, 0, getval(stack->bufsize));
-  setval(stack->nrbytes, 4);
+  vm_stack_clear();
 
 /*****************/
   BEGIN:
     if(stack_overflow == 1) {
       stack_overflow = 0;
       logprintf_P(F("ERROR: stack overflow, the rule needs more stack than the memory pool has left"));
-      memset(stack->buffer, 0, getval(stack->bufsize));
-      setval(stack->nrbytes, 4);
+      vm_stack_clear();
       return -1;
     }
     uint8_t type = gettype(obj->bc.buffer[pos]);
@@ -5313,6 +5427,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     }
 #endif
 
+      vm_heap_drop(obj, a);
       struct vm_vnull_t *value = (struct vm_vnull_t *)&obj->heap->buffer[a];
       setval(value->type, VNULL);
 
@@ -5343,6 +5458,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         }
       }
 #endif
+      vm_heap_drop(obj, a);
       struct vm_vinteger_t *value = (struct vm_vinteger_t *)&obj->heap->buffer[a];
       setval(value->type, VINTEGER);
       setval(value->value[0], 0);
@@ -5377,6 +5493,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       }
 #endif
       if(modff(var, &nr) == 0 && var >= -8388608.0f && var <= 8388607.0f) {
+        vm_heap_drop(obj, a);
         struct vm_vinteger_t *value = (struct vm_vinteger_t *)&obj->heap->buffer[a];
         setval(value->type, VINTEGER);
         setval(value->value[0], ((uint32_t)var >> 16) & 0xFF);
@@ -5387,6 +5504,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         uint32_t x = 0;
         float2uint32(f, &x);
 
+        vm_heap_drop(obj, a);
         struct vm_vfloat_t *value = (struct vm_vfloat_t *)&obj->heap->buffer[a];
         setval(value->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
         setval(value->value[0], ((uint32_t)x >> 21) & 0xFF);
@@ -5537,11 +5655,13 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     /* LCOV_EXCL_STOP*/
     switch(rules_type(-1)) {
       case VNULL: {
+        vm_heap_drop(obj, a);
         struct vm_vnull_t *upd = (struct vm_vnull_t *)&obj->heap->buffer[a];
         setval(upd->type, VNULL);
       } break;
       case VINTEGER: {
         int32_t x = rules_tointeger(-1);
+        vm_heap_drop(obj, a);
         struct vm_vinteger_t *upd = (struct vm_vinteger_t *)&obj->heap->buffer[a];
         setval(upd->type, VINTEGER);
         setval(upd->value[0], ((uint32_t)x >> 16) & 0xFF);
@@ -5557,8 +5677,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
             struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
 
             struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
-            setval(upd->type, VPTR);
-            setval(upd->value, getval(node->value));
+            vm_heap_setptr(upd, getval(node->value));
           } else {
             return -1;
           }
@@ -5571,6 +5690,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         uint32_t x = 0;
         float2uint32(f, &x);
 
+        vm_heap_drop(obj, a);
         struct vm_vfloat_t *upd = (struct vm_vfloat_t *)&obj->heap->buffer[a];
 
         setval(upd->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
@@ -5656,8 +5776,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
       rules_remove(-1);
 
-      memset(stack->buffer, 0, getval(stack->bufsize));
-      setval(stack->nrbytes, 4);
+      vm_stack_clear();
     } else if((int8_t)getval(node->b) > 0) {
       uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = (int8_t)(getval(node->b)-1)*sizeof(struct vm_vchar_t);
@@ -5677,8 +5796,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
       rules_remove(-1);
 
-      memset(stack->buffer, 0, getval(stack->bufsize));
-      setval(stack->nrbytes, 4);
+      vm_stack_clear();
     } else { // node->b == 0
       uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = ((int8_t)getval(node->b)+1)*rule_max_var_bytes();
@@ -5776,11 +5894,13 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       if(rules_gettop() == 1 && (int8_t)getval(node->a) != 0) {
         switch(rules_type(-1)) {
           case VNULL: {
+            vm_heap_drop(obj, a);
             struct vm_vnull_t *upd = (struct vm_vnull_t *)&obj->heap->buffer[a];
             setval(upd->type, VNULL);
           } break;
           case VINTEGER: {
             int32_t x = rules_tointeger(-1);
+            vm_heap_drop(obj, a);
             struct vm_vinteger_t *upd = (struct vm_vinteger_t *)&obj->heap->buffer[a];
             setval(upd->type, VINTEGER);
             setval(upd->value[0], ((uint32_t)x >> 16) & 0xFF);
@@ -5795,8 +5915,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
               if(getval(stack->buffer[offset]) == VPTR) {
                 struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
                 struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
-                setval(upd->type, VPTR);
-                setval(upd->value, getval(node->value));
+                vm_heap_setptr(upd, getval(node->value));
               } else {
                 return -1;
               }
@@ -5809,6 +5928,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
             uint32_t x = 0;
             float2uint32(f, &x);
 
+            vm_heap_drop(obj, a);
             struct vm_vfloat_t *upd = (struct vm_vfloat_t *)&obj->heap->buffer[a];
 
             setval(upd->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
@@ -5884,8 +6004,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 /*****************/
   STEP_CLEAR: {
 
-    memset(stack->buffer, 0, getval(stack->bufsize));
-    setval(stack->nrbytes, 4);
+    vm_stack_clear();
     pos += sizeof(struct vm_top_t);
 
     goto BEGIN;
@@ -5898,6 +6017,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     if(rule_options.done_cb != NULL) {
       rule_options.done_cb(obj);
     }
+    vm_heap_release(obj);
     if(obj->ctx.ret != NULL) {
       struct rules_t *newctx = obj->ctx.ret;
       obj->ctx.ret = NULL;
