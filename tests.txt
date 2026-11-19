@@ -2841,6 +2841,18 @@ rule: on foo then if $a != 'x' || $b == 1 then $b = 1; end end
 validate: 0 ~
 run: 0 ~
 
+rule: if 1 == 1 then $a = ( + 5 + 6); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = 1 * ((2 + 3 + 4) / ( + 5 + 6)) + (6 + 7); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (* 5 + 6) + 1; end
+validate: 0 ~
+run: 0 ~
+
 rule: if 1 == 1 then $a = round; end
 validate: 0 ~
 run: 0 ~

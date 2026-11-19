@@ -3764,7 +3764,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           logprintf_P(F("ERROR: Unexpected ','"));
           return -1;
         }
-        if(type == TOPERATOR && operand_end == 0 && prev != LPAREN) {
+        if(type == TOPERATOR && operand_end == 0) {
           logprintf_P(F("ERROR: Operator without left operand (%d)"), pos);
           return -1;
         }
