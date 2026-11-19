@@ -1154,7 +1154,7 @@ static int8_t rule_prepare(char **text,
           setval((*text)[tpos], VINTEGER); tpos++;
           x = (uint32_t)var;
           if((var < 0 && var < RULES_INTEGER_MIN) || (var > RULES_INTEGER_MAX)) {
-            logprintf_P(F("FATAL: Integer %g is out of range"), __FUNCTION__, __LINE__, (double)var);
+            logprintf_P(F("ERROR: Number %g is out of range (%ld to %ld)"), (double)var, (long)RULES_INTEGER_MIN, (long)RULES_INTEGER_MAX);
             return -1;
           }
         } else {
@@ -5581,7 +5581,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       } break;
       /* LCOV_EXCL_START*/
       default: {
-        logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+        /*
+         * Only reachable with a token stream that is not valid.
+         */
+        logprintf_P(F("ERROR: Invalid token in rule"));
         return -1;
       } break;
       /* LCOV_EXCL_STOP*/
