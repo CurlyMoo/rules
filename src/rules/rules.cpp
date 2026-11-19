@@ -539,9 +539,38 @@ static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
   return 1;
 }
 
-static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len) {
+/*
+ * Finding token number "skip" means walking over all tokens in front of it. The
+ * parser asks for one token after the other, so the walk would start again at
+ * the first token every time. The position behind the last token that was found
+ * is remembered, and the next call continues there when it asks for the same
+ * token or one further on.
+ *
+ * Only the position is kept, no token data. It stays right as long as the tokens
+ * in front of it keep their size, which is true while the tokens are made and
+ * while the parser replaces a token by another of the same size. Moving tokens
+ * (lexer_clear) and starting on a text (rule_prepare, rule_create) forget it.
+ */
+static struct {
+  char *text;
+  uint16_t nr;
+  uint16_t pos;
+} peek_cache = { NULL, 0, 0 };
+
+static void lexer_peek_reset(void) {
+  peek_cache.text = NULL;
+  peek_cache.nr = 0;
+  peek_cache.pos = 0;
+}
+
+static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len, uint8_t cached) {
   uint16_t i = 0, nr = 0;
   uint8_t loop = 1;
+
+  if(cached == 1 && peek_cache.text == *text && peek_cache.nr <= skip) {
+    i = peek_cache.pos;
+    nr = peek_cache.nr;
+  }
 
   while(loop) {
 #ifdef ESP8266
@@ -635,10 +664,33 @@ static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *s
       /* LCOV_EXCL_STOP*/
     }
     if(skip == nr++) {
+      if(*type != TEOF && cached == 1) {
+        peek_cache.text = *text;
+        peek_cache.nr = nr;
+        peek_cache.pos = i;
+      }
       return i;
     }
   }
   return -1;
+}
+
+/*
+ * Compile with RULES_PEEK_VERIFY to check every answer of the cache against the
+ * walk from the first token.
+ */
+static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len) {
+  int16_t ret = lexer_peek_walk(text, skip, type, start, len, 1);
+#ifdef RULES_PEEK_VERIFY
+  uint8_t type1 = 0;
+  uint16_t start1 = 0, len1 = 0;
+  int16_t ret1 = lexer_peek_walk(text, skip, &type1, &start1, &len1, 0);
+  if(ret1 != ret || (ret >= 0 && (type1 != *type || start1 != *start || len1 != *len))) {
+    fprintf(stderr, "PEEK CACHE MISMATCH skip %d: %d/%d %d/%d %d/%d %d/%d\n", skip, ret, ret1, *type, type1, *start, start1, *len, len1);
+    abort();
+  }
+#endif
+  return ret;
 }
 
 /* Discard variable entries appended while compiling a rule that failed. */
@@ -769,6 +821,8 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
 static int8_t rule_prepare(char **text,
   uint16_t *bcsize, uint16_t *heapsize, uint16_t *stacksize,
   uint16_t *memsize, uint16_t *len) {
+
+  lexer_peek_reset();
 
   uint16_t pos = 0, nrblocks = 0, tpos = 0;
   uint16_t nrtokens = 0, l_func_pos = 0, l_lparen_pos = 0;
@@ -3235,6 +3289,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
 }
 
 uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t end) {
+  lexer_peek_reset();
   uint16_t i = 0, nr = 0, x = 0, y = 0;
   uint16_t pos = 0;
   uint8_t loop = 1, type = 0;
@@ -3388,6 +3443,7 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
 }
 
 static int16_t rule_create(char **text, struct rules_t *obj) {
+  lexer_peek_reset();
   int32_t rewind = -1, in_child = -1;
   uint16_t start = 0, len = 0, pos = 0, ret = 0, val = 0;
   uint16_t loop = 1, paren[2] = { 0 };
