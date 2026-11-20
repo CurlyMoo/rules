@@ -105,10 +105,20 @@ int8_t rule_function_round_callback(void) {
       rules_pushfloat(atof(buf));
       FREE(buf);
     } else {
+      float result = roundf(x);
 #ifdef DEBUG
-      printf("\tround = %d\n", (int)roundf(x));
+      if(rules_round_result_fits_int((double)result)) {
+        printf("\tround = %d\n", (int)result);
+      } else {
+        printf("\tround = %f\n", (double)result);
+      }
 #endif
-      rules_pushinteger(roundf(x));
+      /* A result that does not fit an integer stays a float */
+      if(rules_round_result_fits_int((double)result)) {
+        rules_pushinteger((int32_t)result);
+      } else {
+        rules_pushfloat(result);
+      }
     }
   }
 

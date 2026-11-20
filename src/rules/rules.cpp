@@ -6404,7 +6404,7 @@ static volatile int rule_run_active = 0;
 #endif
 
 int8_t rule_run(struct rules_t *obj, uint8_t validate) {
- if(RULE_RUN_ENTER()) {
+  if(RULE_RUN_ENTER()) {
     return -1;
   }
 

@@ -2590,7 +2590,7 @@ rule:
 validate: 0 ~
 run: 0 ~
 
-rule:
+rule: 
 validate: 0 ~
 run: 0 ~
 
