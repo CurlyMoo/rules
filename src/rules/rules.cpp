@@ -966,6 +966,14 @@ static int8_t rule_prepare(char **text,
   uint16_t pos = 0, nrblocks = 0, tpos = 0;
   uint16_t nrtokens = 0, l_func_pos = 0, l_lparen_pos = 0;
   /*
+   * Token number of the last function or event name, and which of the open
+   * parentheses belong to a call. An operator inside the arguments of a call
+   * does not make the condition of an if a comparison: "if max(1 + 2) then"
+   * still needs an OP_TEST for the result of the call.
+   */
+  uint16_t func_token_nr = 0;
+  uint32_t call_mask = 0;
+  /*
    * Which of the open parentheses are written as token. The parentheses around one
    * character, "(4)", are dropped, so a ')' has to know if its own '(' was dropped:
    * the last '(' is not the one that belongs to it in "max(1, (3))" and "((3) + 1)".
@@ -1521,6 +1529,13 @@ static int8_t rule_prepare(char **text,
     } else if(current == ')' && outer_left > 0 && (int32_t)pos >= outer_in && (int32_t)pos <= outer_out) {
       pos++;
     } else if(current == '(') {
+      if(nrhooks >= 0 && nrhooks < 32) {
+        if(func_token_nr > 0 && func_token_nr == nrtokens) {
+          call_mask |= (1UL << nrhooks);
+        } else {
+          call_mask &= ~(1UL << nrhooks);
+        }
+      }
       if((l_func_pos == pos) ||
          (pos+2 < *len && getval((*text)[pos+2]) != ')' &&
           lexer_const_group((*text), *len, pos) == 0)) {
@@ -1646,10 +1661,13 @@ static int8_t rule_prepare(char **text,
           do_clear = 1;
         }
         l_func_pos = pos+b;
+        func_token_nr = nrtokens;
         pos += b;
       } else if((len1 = is_operator((*text), &pos, b)) > -1) {
         nrtokens++;
-        do_test = 0;
+        if(nrhooks < 0 || nrhooks >= 32 || (call_mask & ((1UL << nrhooks) - 1)) == 0) {
+          do_test = 0;
+        }
         if(cond_active == 1 && nrhooks == 0) {
           if(rule_operators[len1].opcode >= OP_SUB && rule_operators[len1].opcode <= OP_MOD) {
             if(cond_op == 0) {
@@ -1829,6 +1847,7 @@ static int8_t rule_prepare(char **text,
             *memsize += len+1;
           }
           l_func_pos = pos;
+          func_token_nr = nrtokens;
           tpos += len;
         }
 

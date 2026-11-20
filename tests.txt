@@ -2500,6 +2500,38 @@ rule: if 1 == 1 then $a = concat(1, ( 'a')); end
 validate: 149 [1]$a = 1a
 run: 149 [1]$a = 1a
 
+# An operator inside the arguments of a call does not make the condition of an
+# if a comparison: "if max(1 + 2) then" still needs an OP_TEST for the result
+# of the call.
+
+rule: if max(1 + 2) then $a = 1; end
+validate: 119 [1]$a = 1
+run: 119 [1]$a = 1
+
+rule: if max (1 + 2) then $a = 1; end
+validate: 119 [1]$a = 1
+run: 119 [1]$a = 1
+
+rule: if (max(1 + 2)) then $a = 1; end
+validate: 119 [1]$a = 1
+run: 119 [1]$a = 1
+
+rule: if max(1, 2 * 3) then $a = 1; end
+validate: 127 [1]$a = 1
+run: 127 [1]$a = 1
+
+rule: if max(min(1 + 2, 3) + 1) then $a = 1; end
+validate: 139 [1]$a = 1
+run: 139 [1]$a = 1
+
+rule: if max(1 ^ 2 > 1) then $a = 1; end
+validate: 123 [1]$a = 1
+run: 123
+
+rule: if max(1) then $a = 1; elseif min(1 + 2) then $a = 2; end
+validate: 143 [1]$a = 2
+run: 143 [1]$a = 1
+
 fail: 1
 
 rule:  
