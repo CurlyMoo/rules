@@ -2428,6 +2428,26 @@ rule: if $a then $a = ($a); $a = $a; end
 validate: 119 [1]$a = 1
 run: 119 [1]$a = 1
 
+# An earlier integer only matches a number that is an integer itself.
+# 99.5 truncates to 99, but it is not the constant 99.0 and needs a heap
+# slot of its own.
+
+rule: if 99.0 == 99.5 then $a = 99.25; end
+validate: 111 [1]$a = 99.25
+run: 111
+
+rule: if 7 == 7.5 then $a = 7.25; end
+validate: 111 [1]$a = 7.25
+run: 111
+
+rule: if 7 == 7.5 then $a = 7.25; $b = 7.75; end
+validate: 138 [1]$a = 7.25[1]$b = 7.75
+run: 138
+
+rule: if -3 == -3.5 then $a = -3.25; end
+validate: 111 [1]$a = -3.25
+run: 111
+
 fail: 1
 
 rule:  

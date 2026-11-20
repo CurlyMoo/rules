@@ -1174,7 +1174,12 @@ static int8_t rule_prepare(char **text,
                 val |= (getval((*text)[start+2]) & 0xFF) << 16;
                 val |= (getval((*text)[start+3]) & 0xFF) << 8;
                 val |= (getval((*text)[start+4]) & 0xFF);
-                if(type == VINTEGER && val == (uint32_t)var) {
+                /*
+                 * An earlier integer only matches a number that is an
+                 * integer itself. (uint32_t)99.34 is 99, but 99.34 is stored
+                 * as a float and needs a heap slot of its own.
+                 */
+                if(type == VINTEGER && modff(var, &nr) == 0 && fabsf(var) < 2147483648.0f && val == (uint32_t)(int32_t)var) {
                   match = 1;
                 } else if(type == VFLOAT) {
                   float var1 = 0;
