@@ -121,6 +121,7 @@ typedef struct array_t {
     const char *s;
   } val;
   uint8_t type;
+  uint8_t owned;
 } array_t;
 
 typedef struct varstack_t {
@@ -176,6 +177,21 @@ static int8_t is_event(char *text, uint16_t size) {
   return -1;
 }
 
+/*
+ * A string is either a reference counted string of the rules library, or a copy
+ * made by rule_done_cb that is owned by this table and never was referenced.
+ */
+static void array_release_string(struct array_t *array) {
+  if(array->type == VCHAR && array->val.s != NULL) {
+    if(array->owned == 1) {
+      free((void *)array->val.s);
+    } else {
+      rules_unref(array->val.s);
+    }
+  }
+  array->owned = 0;
+}
+
 static int8_t vm_value_set(struct rules_t *obj) {
   struct varstack_t *table = (struct varstack_t *)obj->userdata;
   uint16_t x = 0;
@@ -223,9 +239,7 @@ static int8_t vm_value_set(struct rules_t *obj) {
 
   switch(type) {
     case VINTEGER: {
-      if(array->type == VCHAR && array->val.s != NULL) {
-        rules_unref(array->val.s);
-      }
+      array_release_string(array);
       array->val.i = rules_tointeger(-1);
       array->type = VINTEGER;
 
@@ -234,9 +248,7 @@ static int8_t vm_value_set(struct rules_t *obj) {
 #endif
     } break;
     case VFLOAT: {
-      if(array->type == VCHAR && array->val.s != NULL) {
-        rules_unref(array->val.s);
-      }
+      array_release_string(array);
       array->val.f = rules_tofloat(-1);
       array->type = VFLOAT;
 
@@ -245,9 +257,7 @@ static int8_t vm_value_set(struct rules_t *obj) {
 #endif
     } break;
     case VCHAR: {
-      if(array->type == VCHAR && array->val.s != NULL) {
-        rules_unref(array->val.s);
-      }
+      array_release_string(array);
 
       array->val.s = rules_tostring(-1);
       array->type = VCHAR;
@@ -269,9 +279,7 @@ static int8_t vm_value_set(struct rules_t *obj) {
 #endif
     } break;
     case VNULL: {
-      if(array->type == VCHAR && array->val.s != NULL) {
-        rules_unref(array->val.s);
-      }
+      array_release_string(array);
       array->val.n = NULL;
       array->type = VNULL;
 
@@ -480,11 +488,12 @@ static void rule_done_cb(struct rules_t *obj) {
       array = &table->array[x];
       switch(array->type) {
         case VCHAR: {
-          char *tmp = strdup(array->val.s);
-          if(array->type == VCHAR && array->val.s != NULL) {
+          if(array->owned == 0 && array->val.s != NULL) {
+            char *tmp = strdup(array->val.s);
             rules_unref(array->val.s);
+            array->val.s = tmp;
+            array->owned = 1;
           }
-          array->val.s = tmp;
         } break;
       }
     }
@@ -620,7 +629,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
             } break;
             case VCHAR: {
               x += snprintf(&out[x], 255-x, "[%d]%s = %s", y+1, array->key, array->val.s);
-              free((void *)array->val.s);
+              array_release_string(array);
             } break;
             case VNULL: {
                x += snprintf(&out[x], 255-x, "[%d]%s = NULL", y+1, array->key);
@@ -711,7 +720,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
                   exit(-1);
                 }
                 x += snprintf(&out[x], 255-x, "[%d]%s = %s", y+1, array->key, array->val.s);
-                free((void *)array->val.s);
+                array_release_string(array);
               } break;
               case VNULL: {
                  x += snprintf(&out[x], 255-x, "[%d]%s = NULL", y+1, array->key);

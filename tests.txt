@@ -1893,6 +1893,30 @@ rule: if 1 == 1 then $a = 1; $b = 1; $c = 1; $d = 1; $e = 1; $f = 1; $g = 1; $h 
 validate: 2706 [1]$de = 1[1]$df = 1[1]$dg = 1[1]$dh = 1[1]$dj = 1
 run: 2706 [1]$de = 1[1]$df = 1[1]$dg = 1[1]$dh = 1[1]$dj = 1
 
+rule: on foo($a) then $m = $a; end if 1 == 1 then foo((1 + 2) * 2); end
+validate: 138 [1]$a = NULL[1]$m = NULL
+validate: 202 [1]$a = 6[1]$m = 6
+run: 138 [1]$a = NULL[1]$m = NULL
+run: 202 [1]$a = 6[1]$m = 6
+
+rule: on foo($a) then $m = $a; end if 1 == 1 then foo(1 + (2 + 3) + 1); end
+validate: 138 [1]$a = NULL[1]$m = NULL
+validate: 210 [1]$a = 7[1]$m = 7
+run: 138 [1]$a = NULL[1]$m = NULL
+run: 210 [1]$a = 7[1]$m = 7
+
+rule: on foo($a, $b) then $m = $a; $n = $b; end if 1 == 1 then foo((2 + 3) * (1 + 1), (1 + 2) * 3); end
+validate: 192 [1]$a = NULL[1]$b = NULL[1]$m = NULL[1]$n = NULL
+validate: 268 [1]$a = 10[1]$b = 9[1]$m = 10[1]$n = 9
+run: 192 [1]$a = NULL[1]$b = NULL[1]$m = NULL[1]$n = NULL
+run: 268 [1]$a = 10[1]$b = 9[1]$m = 10[1]$n = 9
+
+rule: on foo($a) then $m = $a; end if 1 == 1 then foo(((1 + 2) + 1)); end
+validate: 138 [1]$a = NULL[1]$m = NULL
+validate: 202 [1]$a = 4[1]$m = 4
+run: 138 [1]$a = NULL[1]$m = NULL
+run: 202 [1]$a = 4[1]$m = 4
+
 rule: on sub2 then sub1(1); end on sub1($a) then print($a); end on sub3 then sub2(); end
 validate: 122
 validate: 189 [2]$a = NULL

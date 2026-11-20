@@ -4722,7 +4722,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 return -1;
                 /* LCOV_EXCL_STOP*/
               }
-              pos++;
+              if(type != LPAREN) {
+                pos++;
+              }
               go = type;
               ret = TFUNCTION;
             } else {
