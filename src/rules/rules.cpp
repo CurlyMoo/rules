@@ -371,7 +371,7 @@ static uint8_t lexer_keyword_end(char *text, uint16_t len, uint16_t pos) {
 static uint8_t lexer_valid_name(char *text, uint16_t start, uint16_t end) {
   uint16_t i = 0;
 
-  if(end <= start) {
+  if(end <= start || end - start > UINT8_MAX) {
     return 0;
   }
   for(i=start;i<end;i++) {
@@ -1027,6 +1027,12 @@ static int8_t rule_prepare(char **text,
         return -1;
       } else {
         uint16_t len = pos - s;
+
+        /* The length of a varstack entry is stored in a single byte */
+        if(len > UINT8_MAX) {
+          logprintf_P(F("ERROR: a string can be at most %d characters long"), UINT8_MAX);
+          return -1;
+        }
         nrtokens++;
 
         if(varstack_find(text, s+1, len) == -1) {
@@ -1401,7 +1407,7 @@ static int8_t rule_prepare(char **text,
       lexer_parse_string((*text), *len, &pos);
 
       if(!lexer_valid_name((*text), s, pos)) {
-        logprintf_P(F("ERROR: missing or invalid event name after 'on'"));
+        logprintf_P(F("ERROR: missing, invalid or too long (max 255) event name after 'on'"));
         return -1;
       }
 
@@ -1588,6 +1594,11 @@ static int8_t rule_prepare(char **text,
           b = a-(pos);
           break;
         }
+      }
+      /* Names are stored in a varstack entry, which has a one byte length */
+      if(b > UINT8_MAX) {
+        logprintf_P(F("ERROR: a name can be at most %d characters long"), UINT8_MAX);
+        return -1;
       }
       char *cpy = (char *)MALLOC(b+1);
       if(cpy == NULL) {

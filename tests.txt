@@ -3099,3 +3099,22 @@ run: 0 ~
 rule: if 1 == 1 then foo(1,); end
 validate: 0 ~
 run: 0 ~
+
+# The length of a varstack entry is stored in a single byte, so a name or
+# a string can be at most 255 characters long.
+
+rule: if 1 == 1 then $a = '${STRING_255}x'; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = '${STRING_255}x'; $b = '${STRING_127}'; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $${STRING_255} = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on ${STRING_255}x then $a = 1; end
+validate: 0 ~
+run: 0 ~
