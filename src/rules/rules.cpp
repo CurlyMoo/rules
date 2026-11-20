@@ -541,6 +541,90 @@ static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
 }
 
 /*
+ * The condition of an if can be one group: "if ($a) then" or "if ($a + 1) then".
+ * The parentheses around the whole condition mean nothing, so they are not written
+ * as tokens. That makes it the same as "if $a then" and "if $a + 1 then".
+ * pos is the position behind the `if`. The layers of parentheses are an unbroken row
+ * of '(' behind the `if` and an unbroken row of ')' in front of the `then`. The
+ * number of layers is returned, with the position of the closing parenthesis of the
+ * innermost layer and of the outermost layer. Every ')' from the first to the
+ * last position is one of them.
+ */
+static uint16_t lexer_group_end(char *text, uint16_t len, uint16_t start) {
+  uint16_t i = start;
+  int16_t depth = 0;
+
+  for(;i<len;i++) {
+    char c = getval(text[i]);
+    if(c == '\'' || c == '"') {
+      i++;
+      while(i < len && getval(text[i]) != c) {
+        if(getval(text[i]) == '\\' && i+1 < len) {
+          i++;
+        }
+        i++;
+      }
+    } else if(c == '(') {
+      depth++;
+    } else if(c == ')') {
+      depth--;
+      if(depth == 0) {
+        return i;
+      }
+    }
+  }
+  return 0;
+}
+
+static uint16_t lexer_outer_group(char *text, uint16_t len, uint16_t pos, int32_t *inner_close, int32_t *outer_close) {
+  uint16_t nr = 0, end = 0;
+
+  /* "if(" is a call and not an if, that stays an error */
+  if(pos >= len || !isspace(getval(text[pos]))) {
+    return 0;
+  }
+  lexer_parse_skip_characters(text, len, &pos);
+  if(pos >= len || getval(text[pos]) != '(') {
+    return 0;
+  }
+  uint16_t last = lexer_group_end(text, len, pos);
+  if(last == 0) {
+    return 0;
+  }
+  end = last+1;
+  lexer_parse_skip_characters(text, len, &end);
+  if(!(end+3 < len &&
+       tolower(getval(text[end])) == 't' && tolower(getval(text[end+1])) == 'h' &&
+       tolower(getval(text[end+2])) == 'e' && tolower(getval(text[end+3])) == 'n' &&
+       lexer_keyword_end(text, len, end+4))) {
+    return 0;
+  }
+  *outer_close = last;
+  while(1) {
+    nr++;
+    *inner_close = last;
+    /* Is there another group that takes all of this one? */
+    uint16_t inner = pos+1;
+    lexer_parse_skip_characters(text, len, &inner);
+    if(inner >= len || getval(text[inner]) != '(') {
+      break;
+    }
+    uint16_t inner_last = lexer_group_end(text, len, inner);
+    if(inner_last == 0) {
+      break;
+    }
+    uint16_t after = inner_last+1;
+    lexer_parse_skip_characters(text, len, &after);
+    if(after != last) {
+      break;
+    }
+    pos = inner;
+    last = inner_last;
+  }
+  return nr;
+}
+
+/*
  * Finding token number "skip" means walking over all tokens in front of it. The
  * parser asks for one token after the other, so the walk would start again at
  * the first token every time. The position behind the last token that was found
@@ -888,7 +972,16 @@ static int8_t rule_prepare(char **text,
    */
   uint32_t paren_mask = 0;
   uint8_t ctx = 0, do_clear = 1;
+  /*
+   * The operators on the top level of the condition of an `if`: 0 is none, 1 only
+   * arithmetic ones ("if $a + $b then"), 2 at least one comparison or logical
+   * operator. Only a condition with arithmetic operators needs an OP_TEST.
+   */
+  uint8_t cond_op = 0, cond_active = 0;
   int8_t nrhooks = 0, do_test = 1;
+  /* The layers of parentheses around a whole condition that are not written as token */
+  int32_t outer_in = -1, outer_out = -1;
+  uint16_t nrouter = 0, outer_left = 0;
   char current = 0, next = 0;
 
   while(pos < *len) {
@@ -1253,9 +1346,13 @@ static int8_t rule_prepare(char **text,
       setval((*text)[tpos], 0); tpos++;
 
       do_test = 1;
+      cond_op = 0;
+      cond_active = 1;
       ctx = TIF;
       pos += 2;
       nrblocks++;
+      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out);
+      outer_left = 0;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
               pos+5 < *len &&
               (
@@ -1277,8 +1374,12 @@ static int8_t rule_prepare(char **text,
       setval((*text)[tpos], 0); tpos++;
 
       do_test = 1;
+      cond_op = 0;
+      cond_active = 1;
 
       pos+=6;
+      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out);
+      outer_left = 0;
     } else if(tolower(current) == 'o' && tolower(next) == 'n' && lexer_keyword_end((*text), *len, pos+2)) {
       if(nrtokens > 0) {
         /* The 'on' keyword can only start a rule, it is not a call */
@@ -1352,7 +1453,13 @@ static int8_t rule_prepare(char **text,
 #ifdef DEBUG
         printf("[BC] OP_TEST: %lu\n", sizeof(struct vm_top_t));
 #endif
+      } else if(cond_active == 1 && cond_op == 1) {
+        *bcsize += sizeof(struct vm_top_t);
+#ifdef DEBUG
+        printf("[BC] OP_TEST: %lu\n", sizeof(struct vm_top_t));
+#endif
       }
+      cond_active = 0;
       nrtokens++;
       pos+=4;
       setval((*text)[tpos], TTHEN); tpos++;
@@ -1394,6 +1501,13 @@ static int8_t rule_prepare(char **text,
 #endif
 
       setval((*text)[tpos], TCOMMA); tpos++;
+      pos++;
+    } else if(current == '(' && nrouter > 0) {
+      /* The first parentheses behind the `if` */
+      nrouter--;
+      outer_left++;
+      pos++;
+    } else if(current == ')' && outer_left > 0 && (int32_t)pos >= outer_in && (int32_t)pos <= outer_out) {
       pos++;
     } else if(current == '(') {
       if((l_func_pos == pos) ||
@@ -1520,6 +1634,15 @@ static int8_t rule_prepare(char **text,
       } else if((len1 = is_operator((*text), &pos, b)) > -1) {
         nrtokens++;
         do_test = 0;
+        if(cond_active == 1 && nrhooks == 0) {
+          if(rule_operators[len1].opcode >= OP_SUB && rule_operators[len1].opcode <= OP_MOD) {
+            if(cond_op == 0) {
+              cond_op = 1;
+            }
+          } else {
+            cond_op = 2;
+          }
+        }
         *bcsize += sizeof(struct vm_top_t);
         *heapsize += sizeof(struct vm_vnull_t);
 
@@ -2947,7 +3070,22 @@ static void bc_vptr_swap(char **text, uint16_t x, uint16_t y) {
   }
 }
 
-static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit) {
+/*
+ * Two operations changed place. The tokens that wait for them and the position that
+ * the caller follows have to change with them.
+ */
+static void bc_math_swapped(char **text, int32_t *track, uint16_t x, uint16_t y) {
+  bc_vptr_swap(text, x, y);
+  if(track != NULL) {
+    if(*track == x) {
+      *track = y;
+    } else if(*track == y) {
+      *track = x;
+    }
+  }
+}
+
+static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit, int32_t *track) {
   int16_t tmp1 = -1, tmp1B = -1, tmp1C = -1;
   uint16_t nrbytes = bc_before(getval(obj->bc.nrbytes));
 
@@ -3002,7 +3140,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
           setval(y->c, xC);
 
           bc_math_rename(obj, limit, xA, yA);
-          bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
+          bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
         }
       }
     }
@@ -3055,7 +3193,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
           setval(y->c, xC);
 
           bc_math_rename(obj, limit, xA, yA);
-          bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
+          bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
         }
       }
     }
@@ -3117,7 +3255,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             setval(y->c, xC);
 
             bc_math_rename(obj, limit, xA, yA);
-            bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
+            bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
           }
         }
       }
@@ -3180,7 +3318,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             setval(y->c, xC);
 
             bc_math_rename(obj, limit, xA, yA);
-            bc_vptr_swap(text, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
+            bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
           }
         }
       }
@@ -3420,7 +3558,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   setval(z->b, getval(z->c));
                   setval(z->c, d);
 
-                  bc_math_move_closest(obj, text, limit);
+                  bc_math_move_closest(obj, text, limit, &tmp2B);
 
                   tmp2 = tmp2B;
                 } else {
@@ -3485,7 +3623,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   setval(z->b, getval(z->c));
                   setval(z->c, d);
 
-                  bc_math_move_closest(obj, text, limit);
+                  bc_math_move_closest(obj, text, limit, NULL);
                 } else {
                   tmp2 = tmp1;
                 }
@@ -3665,6 +3803,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   uint16_t start = 0, len = 0, pos = 0, ret = 0, val = 0;
   uint16_t loop = 1, paren[2] = { 0 };
   uint8_t type = 0, go = 0, mathcnt = 0, depth = 1;
+  int32_t if_pos = -1;
 
 #ifdef DEBUG
   {
@@ -4064,16 +4203,15 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         /*
          * Check if we've entered a nested if/else block
          */
-        if(go == TIF && pos > 0) {
-          uint16_t tmp = pos-1;
-
-          uint8_t a = 0;
-          while(tmp > 0 && lexer_peek(text, tmp, &a, &start, &len) > 0 && a != TIF && a != TEND && a != TTHEN) {
-            tmp--;
-          }
-          if(a == TIF) {
-            depth++;
-          }
+        if(go == TIF && lexer_peek(text, pos, &type, &start, &len) >= 0 && type == TIF &&
+           (if_pos == -1 || if_pos != pos)) {
+          /*
+           * The nesting level is counted once for each `if` token. This state is also
+           * entered again for the same token when the condition is a group, like in
+           * "if ($a == 1) then", which used to leave the level too low.
+           */
+          if_pos = pos;
+          depth++;
         }
 
         if(lexer_peek(text, pos, &type, &start, &len) < 0) {
@@ -4802,6 +4940,30 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
         struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[step];
         val = getval(node->a);
+
+        /*
+         * A condition that ends in an arithmetic operation, like "if $a + $b then",
+         * has no comparison that sets the result of the test: the condition used the
+         * result of an earlier test. Test the value of the operation like the value
+         * of a single token condition: "if $a then".
+         */
+        {
+          uint8_t next = 0;
+          uint16_t nstart = 0, nlen = 0;
+          if(gettype(node->type) >= OP_SUB && gettype(node->type) <= OP_MOD &&
+             lexer_peek(text, pos, &next, &nstart, &nlen) >= 0 && next == TTHEN) {
+            uint16_t tmp = pos;
+            uint8_t a = 0;
+            while(tmp > 0 && lexer_peek(text, --tmp, &a, &nstart, &nlen) >= 0) {
+              if(a == TTHEN || a == TELSE || a == TELSEIF || a == TIF || a == TSEMICOLON) {
+                break;
+              }
+            }
+            if(a == TIF || a == TELSEIF) {
+              bc_parent(obj, OP_TEST, val, 0, 0);
+            }
+          }
+        }
 
         go = ret;
         ret = TOPERATOR;
