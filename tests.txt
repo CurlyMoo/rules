@@ -2532,13 +2532,19 @@ rule: if max(1) then $a = 1; elseif min(1 + 2) then $a = 2; end
 validate: 143 [1]$a = 2
 run: 143 [1]$a = 1
 
+# The result of round() that does not fit an integer stays a float.
+
+rule: if 1 == 1 then $a = round(8388607 + 32) > 8388600; end
+validate: 131 [1]$a = 1
+run: 131 [1]$a = 1
+
 fail: 1
 
 rule:  
 validate: 0 ~
 run: 0 ~
 
-rule: 	
+rule:
 validate: 0 ~
 run: 0 ~
 
@@ -2547,7 +2553,7 @@ rule:
 validate: 0 ~
 run: 0 ~
 
-rule:  	
+rule: 	
 |  
 validate: 0 ~
 run: 0 ~
