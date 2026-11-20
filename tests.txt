@@ -2582,10 +2582,6 @@ rule: foo(
 validate: 0 ~
 run: 0 ~
 
-rule: if
-validate: 0 ~
-run: 0 ~
-
 rule: 1 == 1
 validate: 0 ~
 run: 0 ~

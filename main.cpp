@@ -382,10 +382,6 @@ static int8_t event_cb(struct rules_t *obj, char *name) {
     return -1;
   }
 
-  if(nr+1 == (int8_t)obj->nr) {
-    return -1;
-  }
-
   obj->ctx.go = rules[nr];
 
   return 1;
