@@ -2413,6 +2413,21 @@ run: 185 [1]$a = NULL[1]$l = 1[1]$m = NULL
 run: 303 [1]$a = NULL[1]$l = 1[1]$m = NULL[2]$a = NULL[2]$n = 2[2]$o = 6
 run: 307 [1]$a = 3[1]$l = 1[1]$m = 12[2]$a = 1[2]$n = 2[2]$o = 6
 
+# A variable that is read on the right hand side of an assignment is loaded
+# into its own heap slot, also when the rule used that variable before.
+
+rule: if $a then $a = $a; end
+validate: 111 [1]$a = 1
+run: 111 [1]$a = 1
+
+rule: if $a then $a = $a + $a; end
+validate: 123 [1]$a = 2
+run: 123 [1]$a = 2
+
+rule: if $a then $a = ($a); $a = $a; end
+validate: 119 [1]$a = 1
+run: 119 [1]$a = 1
+
 fail: 1
 
 rule:  

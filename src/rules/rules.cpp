@@ -1728,6 +1728,15 @@ static int8_t rule_prepare(char **text,
             } else if(ctx == TASSIGN || ctx == TSEMICOLON) {
               do_clear = 0;
               *bcsize += sizeof(struct vm_top_t);
+              if(ctx == TASSIGN) {
+                /*
+                 * A variable that is read on the right hand side of an
+                 * assignment is loaded into its own heap slot, even when
+                 * the variable was seen before. Without this "$a = $a" in
+                 * a rule that already used $a overran the heap.
+                 */
+                *heapsize += sizeof(struct vm_vnull_t);
+              }
 
 #ifdef DEBUG
               printf("[BC] OP_SETVAL: %lu\n", sizeof(struct vm_top_t));
