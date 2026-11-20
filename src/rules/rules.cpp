@@ -4061,6 +4061,11 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
        * Parentheses must match and a ',' is only valid between the arguments
        * of a function or event call, never in a plain `(...)` group.
        */
+      if(paren_depth > 0 && (type == TSEMICOLON || type == TIF || type == TTHEN || type == TELSE || type == TELSEIF || type == TEND)) {
+        /* Statements and blocks cannot start or end inside an open parenthesis. */
+        logprintf_P(F("ERROR: Unexpected statement keyword or ';' inside parentheses (%d)"), pos);
+        return -1;
+      }
       if(type == LPAREN) {
         if(paren_depth >= 32) {
           logprintf_P(F("ERROR: Parentheses are nested too deep"));

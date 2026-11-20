@@ -3118,3 +3118,17 @@ run: 0 ~
 rule: on ${STRING_255}x then $a = 1; end
 validate: 0 ~
 run: 0 ~
+
+# A statement can not start or end inside an open parenthesis.
+
+rule: if 1 == 1 then $a = max( max(ceil(3), 3 * 4);ceil(3), 3 * 4); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max(1; 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (1 + 2 end
+validate: 0 ~
+run: 0 ~
