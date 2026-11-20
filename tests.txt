@@ -2462,6 +2462,44 @@ rule: if $a then $a = NULL; $b = NULL; end
 validate: 130 [1]$a = NULL[1]$b = NULL
 run: 130 [1]$a = NULL[1]$b = NULL
 
+# Groups around one constant.
+
+rule: if 1 == 1 then $a = ( 4); end
+validate: 107 [1]$a = 4
+run: 107 [1]$a = 4
+
+rule: if 1 == 1 then $a = 1 + (4); end
+validate: 111 [1]$a = 5
+run: 111 [1]$a = 5
+
+rule: if 1 == 1 then $a = ( $b) * 2; end
+validate: 134 [1]$a = 4
+run: 134 [1]$a = 4
+
+rule: if 1 == 1 then $a = max((4 + 1)); end
+validate: 119 [1]$a = 5
+run: 119 [1]$a = 5
+
+rule: if 1 == 1 then $a = max(( 4)); end
+validate: 115 [1]$a = 4
+run: 115 [1]$a = 4
+
+rule: if 1 == 1 then $a = max(2, ( 4)); end
+validate: 123 [1]$a = 4
+run: 123 [1]$a = 4
+
+rule: if 1 == 1 then $a = 1 + ( 12); end
+validate: 111 [1]$a = 13
+run: 111 [1]$a = 13
+
+rule: if 1 == 1 then $a = ( 4) + 1; end
+validate: 111 [1]$a = 5
+run: 111 [1]$a = 5
+
+rule: if 1 == 1 then $a = concat(1, ( 'a')); end
+validate: 149 [1]$a = 1a
+run: 149 [1]$a = 1a
+
 fail: 1
 
 rule:  
@@ -3130,5 +3168,45 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 1 == 1 then $a = (1 + 2 end
+validate: 0 ~
+run: 0 ~
+
+# Syntax errors that are already rejected.
+
+rule: on t then max(=1^ 1);end
+validate: 0 ~
+run: 0 ~
+
+rule: on t then max(=1== 1);end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 then $a = (
+|  ); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 then $a = (
+|  ); $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 then $a = $b = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 then = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 then $a = 1; on foo then $a = 2; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1then$='';on t('')end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then if 1 then on bar then $a = 2; end end
 validate: 0 ~
 run: 0 ~
