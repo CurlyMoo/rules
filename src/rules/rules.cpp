@@ -2489,7 +2489,13 @@ static int32_t bc_whatfirst(char **text, uint16_t pos, uint8_t token) {
   pos--;
   nrhooks = 0;
   last_paren = has_paren;
-  while(1) {
+  /*
+   * Walking back is only done to find the group that encloses the token, so it
+   * is only needed when a group was seen. Without one the walk always ran down
+   * to the first token for nothing, and every lexer_peek() of that walk starts
+   * at the first token again.
+   */
+  while(has_paren > 0) {
     /* LCOV_EXCL_START*/
     if(lexer_peek(text, pos, &type, &start, &len) < 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
