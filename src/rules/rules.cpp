@@ -3860,7 +3860,34 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
     uint8_t prev = TEOF, prevprev = TEOF, need_then = 0;
     uint8_t paren_depth = 0;
     uint32_t paren_call = 0;
+    uint8_t in_header = 0;
     while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
+      if(pos == 0 && type == TEVENT) {
+        in_header = 1;
+      }
+      if(in_header == 1) {
+        /* The header of an `on` block is: name [ '(' $variable [, $variable]... ')' ] then */
+        switch(type) {
+          case TEVENT:
+          case LPAREN:
+          case RPAREN:
+          case TVAR:
+          case TCOMMA:
+          case TTHEN: {
+          } break;
+          default: {
+            logprintf_P(F("ERROR: Only variables are allowed in the arguments of an event (%d)"), pos);
+            return -1;
+          } break;
+        }
+        if(type == TTHEN) {
+          in_header = 0;
+        }
+      }
+      if(type == RPAREN && prev == TCOMMA) {
+        logprintf_P(F("ERROR: Unexpected ',' before ')' (%d)"), pos);
+        return -1;
+      }
       if((type == TEVENT && pos == 0) || type == TIF) {
         blocks++;
       } else if(type == TEND) {

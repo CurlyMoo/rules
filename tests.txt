@@ -3076,3 +3076,26 @@ run: 0
 rule: if 1 == 2 then $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; $a = 1; end
 validate: 0
 run: 0
+
+# The header of an event is: name [ ( $variable [, $variable]... ) ] then.
+# Anything else, or a ',' in front of the ')', is a syntax error.
+
+rule: on f($a* $b)then $a = $b; end
+validate: 0 ~
+run: 0 ~
+
+rule: on f($a+ $b,)then $a = $b; end
+validate: 0 ~
+run: 0 ~
+
+rule: on f($a, $b,)then $a = $b; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then max(1,); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then foo(1,); end
+validate: 0 ~
+run: 0 ~
