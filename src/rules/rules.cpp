@@ -5509,6 +5509,15 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     }
 #endif
 
+      /*
+       * A comparison with NULL is not true. t holds the outcome of the last
+       * comparison, so it can't be left as the previous operation made it:
+       * "if NULL <= (1 && 1) then".
+       */
+      if(!is_math(type)) {
+        t = 0;
+      }
+
       vm_heap_drop(obj, a);
       struct vm_vnull_t *value = (struct vm_vnull_t *)&obj->heap->buffer[a];
       setval(value->type, VNULL);
