@@ -2448,6 +2448,20 @@ rule: if -3 == -3.5 then $a = -3.25; end
 validate: 111 [1]$a = -3.25
 run: 111
 
+# A NULL literal that is assigned to a variable after an if of that variable.
+
+rule: if $a then $a = NULL; end
+validate: 107 [1]$a = NULL
+run: 107 [1]$a = NULL
+
+rule: if $a then $b = NULL; end
+validate: 126 [1]$b = NULL
+run: 126 [1]$b = NULL
+
+rule: if $a then $a = NULL; $b = NULL; end
+validate: 130 [1]$a = NULL[1]$b = NULL
+run: 130 [1]$a = NULL[1]$b = NULL
+
 fail: 1
 
 rule:  

@@ -2926,7 +2926,13 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
            * argument only when that argument is not read anymore. No slot has
            * to be skipped for it.
            */
-        } else if(gettype(obj->bc.buffer[a]) != OP_PUSH) {
+        } else if(gettype(obj->bc.buffer[a]) != OP_PUSH && gettype(obj->bc.buffer[a]) != OP_TEST) {
+          /*
+           * An OP_TEST has no b and c operand (both 0). Reading them as heap
+           * slots hit the first slot of the heap, and reserved an extra slot
+           * (and overran the predicted heap) when that slot was a NULL
+           * literal: "if $a then $a = NULL; end".
+           */
           int16_t b = vm_val_pos((int8_t)getval(x->b));
           int16_t c = vm_val_pos((int8_t)getval(x->c));
 
