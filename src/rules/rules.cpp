@@ -2766,7 +2766,17 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
       if(gettype(obj->bc.buffer[a]) == OP_CALL && getval(x->a) == 0) {
         continue;
       }
-      if(d >= min) {
+      if(d >= min && gettype(obj->bc.buffer[a]) == OP_TEST && (c = bc_before(a)) >= 0 &&
+         (gettype(obj->bc.buffer[c]) == OP_GETVAL || gettype(obj->bc.buffer[c]) == OP_CALL ||
+          is_op_and_math(gettype(obj->bc.buffer[c]))) &&
+         (int8_t)getval(((struct vm_top_t *)&obj->bc.buffer[c])->a) < 0) {
+        /*
+         * An OP_TEST reads the result of the operation in front of it. That
+         * operation can have been moved to another slot, to keep the NULL
+         * literal that it reads intact: "if 1 == 1 then if NULL + 1 then".
+         */
+        setval(x->a, getval(((struct vm_top_t *)&obj->bc.buffer[c])->a));
+      } else if(d >= min) {
         if(gettype(obj->bc.buffer[a]) == OP_CALL) {
           /*
            * The result of a call has its own number, and shares the slot of an

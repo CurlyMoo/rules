@@ -2199,6 +2199,10 @@ rule: if 1 == 1 then $cp = concat('a', 'b'); $s = concat('x', $cp); end
 validate: 241 [1]$cp = ab[1]$s = xab
 run: 241 [1]$cp = ab[1]$s = xab
 
+rule: if 1 == 1 then if NULL + 1 then $r = 1; else $r = 0; end end
+validate: 135 [1]$r = 0
+run: 135 [1]$r = 0
+
 rule: if 1 == 1 then $s = concat('x', 'y'); end
 validate: 167 [1]$s = xy
 run: 167 [1]$s = xy
