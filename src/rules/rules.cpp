@@ -5906,6 +5906,11 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
       rules_remove(-1);
     }
+    /*
+     * A comparison that is used as a value leaves t set. The jump at the end
+     * of a branch relies on t being 0, so the statement must not leave it.
+     */
+    t = 0;
     pos += sizeof(struct vm_top_t);
 
     goto BEGIN;
@@ -6086,6 +6091,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       }
     }
 
+    /* See STEP_SETVAL. */
+    t = 0;
     pos += sizeof(struct vm_top_t);
 
     goto BEGIN;
