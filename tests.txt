@@ -2538,6 +2538,52 @@ rule: if 1 == 1 then $a = round(8388607 + 32) > 8388600; end
 validate: 131 [1]$a = 1
 run: 131 [1]$a = 1
 
+# Nested calls with operators in the arguments and chains of right associative operators.
+
+rule: if 1 == 1 then $x = 2; $y = 3; $a = max(max(1, 2), 2 - $x, 4 - $x); end
+validate: 209 [1]$x = 2[1]$y = 3[1]$a = 2
+run: 209 [1]$x = 2[1]$y = 3[1]$a = 2
+
+rule: if 1 == 1 then $x = 2; $y = 3; $a = max(max(1, 2), max(3, 4) - $x, $x); end
+validate: 221 [1]$x = 2[1]$y = 3[1]$a = 2
+run: 221 [1]$x = 2[1]$y = 3[1]$a = 2
+
+rule: if 1 == 1 then $x = 2; $y = 3; $a = max(1, max(1, 2), 3 - $x, 4); end
+validate: 205 [1]$x = 2[1]$y = 3[1]$a = 4
+run: 205 [1]$x = 2[1]$y = 3[1]$a = 4
+
+rule: if 1 == 1 then $x = 2; $y = 3; $a = max(max(1, 2), $x + $x, $x); end
+validate: 209 [1]$x = 2[1]$y = 3[1]$a = 4
+run: 209 [1]$x = 2[1]$y = 3[1]$a = 4
+
+rule: if 1 == 1 then $x = 2; $y = 3; $a = max(max(1, 2), max(3, 4) - $x, max(1, 6) - $y, 2); end
+validate: 249 [1]$x = 2[1]$y = 3[1]$a = 3
+run: 249 [1]$x = 2[1]$y = 3[1]$a = 3
+
+rule: if 1 == 1 then $x = 2; $a = (2 + 4) ^ max($x, 3) ^ 1; end
+validate: 170 [1]$x = 2[1]$a = 216
+run: 170 [1]$x = 2[1]$a = 216
+
+rule: if 1 == 1 then $x = 2; $a = (2 * 4) ^ (max($x, 4) * 3) ^ 1; end
+validate: 174 [1]$x = 2[1]$a = 6.87195e+10
+run: 174 [1]$x = 2[1]$a = 6.87195e+10
+
+rule: if 1 == 1 then $x = 2; $a = 1 ^ (2 + 1) ^ (max($x, 3) + 1) ^ 1; end
+validate: 174 [1]$x = 2[1]$a = 1
+run: 174 [1]$x = 2[1]$a = 1
+
+rule: if 1 == 1 then $x = 2; $a = (2 + 1) ^ 1 ^ (max($x, 3) + 1); end
+validate: 170 [1]$x = 2[1]$a = 3
+run: 170 [1]$x = 2[1]$a = 3
+
+rule: if 3 == 3 then $a = concat('a', 'b'); $a = concat('a', 'b'); end
+validate: 199 [1]$a = ab
+run: 199 [1]$a = ab
+
+rule: if 3 == 3 then $a = concat(2, 3); if 3 == 3 then $a = concat(2, 3); end end
+validate: 159 [1]$a = 23
+run: 159 [1]$a = 23
+
 fail: 1
 
 rule:  
