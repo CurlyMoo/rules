@@ -1546,6 +1546,18 @@ static int8_t rule_prepare(char **text,
           paren_mask |= (1UL << nrhooks);
         }
       } else {
+        /*
+         * A group that is dropped may not be empty: only a call can have
+         * "()". Without this check "max(1 ())" and "(4 ())" lost the "()".
+         */
+        uint16_t k = pos+1;
+        while(k < *len && isspace(getval((*text)[k]))) {
+          k++;
+        }
+        if(k < *len && getval((*text)[k]) == ')') {
+          logprintf_P(F("ERROR: Empty parentheses (%d)"), pos);
+          return -1;
+        }
         l_lparen_pos = 0;
         if(nrhooks >= 0 && nrhooks < 32) {
           paren_mask &= ~(1UL << nrhooks);

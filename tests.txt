@@ -3294,3 +3294,46 @@ run: 0 ~
 rule: on foo then if 1 then on bar then $a = 2; end end
 validate: 0 ~
 run: 0 ~
+
+# Empty parentheses are only allowed in a call. In a group, or behind a value
+# in an argument, they were dropped silently.
+
+rule: if 1 == 1 then $a = (()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (1 ()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ($b ()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (1 + ()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max(()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max(1, ()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == (1 ()) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max(1 ()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max(1, 2 ()); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ('a' ()); end
+validate: 0 ~
+run: 0 ~
