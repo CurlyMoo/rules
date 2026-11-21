@@ -3598,3 +3598,8 @@ run: 0 ~
 rule: on foo
 validate: 0 ~
 run: 0 ~
+
+# An 'if' with a group that ends the rule
+rule: if (1 == 1)
+validate: 0 ~
+run: 0 ~
