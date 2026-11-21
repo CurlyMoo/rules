@@ -2596,6 +2596,67 @@ rule: if 1 == 1 then $a = 'x\ty'; end
 validate: 123 [1]$a = x	y
 run: 123 [1]$a = x	y
 
+# Cases that were not covered yet: a call that is never executed, NULL arguments, a chain
+# of right associative operators with calls, the deepest group (32) and one more (33),
+# and syntax errors in an expression, an assignment and an event header.
+
+rule: if 2 == 3 then concat('a', 'b'); end
+validate: 152
+run: 152
+
+rule: if 1 then $a = max(NULL, NULL); end
+validate: 119 [1]$a = NULL
+run: 119 [1]$a = NULL
+
+rule: if max(1)  ^ 1 ^ 1120.11 ^ min(1 + 2) then $a = 2; end
+validate: 147 [1]$a = 2
+run: 147 [1]$a = 2
+
+rule: if 1 == 1 then $a = (((((((((((((((((((((((((((((((($b)))))))))))))))))))))))))))))))); end
+validate: 126 [1]$a = 2
+run: 126 [1]$a = 2
+
+# A string with a ')' or a quote in the group around a condition.
+
+rule: if (concat('a)', 'b')) then $a = 1; end
+validate: 168 [1]$a = 1
+run: 168
+
+rule: if (concat("a)", 'b')) then $a = 1; end
+validate: 168 [1]$a = 1
+run: 168
+
+rule: if (concat('a\')', 'b')) then $a = 1; end
+validate: 169 [1]$a = 1
+run: 169
+
+rule: if (concat('(', 'b')) then $a = 1; end
+validate: 167 [1]$a = 1
+run: 167
+
+rule: if (concat('a)', 'b') ) then $a = 1; end
+validate: 168 [1]$a = 1
+run: 168
+
+rule: if ((concat('a)', 'b'))) then $a = 1; end
+validate: 168 [1]$a = 1
+run: 168
+
+# A rule that ends in the middle of a string, a group or a header, and escaped quotes
+# in the group around a string.
+
+rule: if 1 == 1 then $a = ('a\'b'); end
+validate: 123 [1]$a = a'b
+run: 123 [1]$a = a'b
+
+rule: if 1 == 1 then $a = ((('a\'b'))); end
+validate: 123 [1]$a = a'b
+run: 123 [1]$a = a'b
+
+rule: if 1 == 1 then $a = ("a\"b"); end
+validate: 123 [1]$a = a"b
+run: 123 [1]$a = a"b
+
 fail: 1
 
 rule:  
@@ -3347,5 +3408,166 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 1 == 1 then $a = ('a' ()); end
+validate: 0 ~
+run: 0 ~
+
+# Cases that were not covered yet: a call that is never executed, NULL arguments, a chain
+# of right associative operators with calls, the deepest group (32) and one more (33),
+# and syntax errors in an expression, an assignment and an event header.
+
+rule: if 1 == 1 then $a = ((((((((((((((((((((((((((((((((($b))))))))))))))))))))))))))))))))); end
+validate: 0 ~
+run: 0 ~
+
+rule: if max(1, 2 * 3) then $a=1+ end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a =; end
+validate: 0 ~
+run: 0 ~
+
+rule: on sub2 then sub1 end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo $a then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo $a, $b then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo($a) $b then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a=1+max(1,2)+;end
+validate: 0 ~
+run: 0 ~
+
+# More values than the VM can address in the arguments of one call, and more
+# operations than a jump can skip.
+
+rule: if 1 == 1 then $a = max($vaa, $vab, $vac, $vad, $vae, $vaf, $vag, $vah, $vai, $vaj, $vak, $val, $vam, $van, $vao, $vap, $vaq, $var, $vas, $vat, $vau, $vav, $vaw, $vax, $vay, $vaz, $vba, $vbb, $vbc, $vbd, $vbe, $vbf, $vbg, $vbh, $vbi, $vbj, $vbk, $vbl, $vbm, $vbn, $vbo, $vbp, $vbq, $vbr, $vbs, $vbt, $vbu, $vbv, $vbw, $vbx, $vby, $vbz, $vca, $vcb, $vcc, $vcd, $vce, $vcf, $vcg, $vch, $vci, $vcj, $vck, $vcl, $vcm, $vcn, $vco, $vcp, $vcq, $vcr, $vcs, $vct, $vcu, $vcv, $vcw, $vcx, $vcy, $vcz, $vda, $vdb, $vdc, $vdd, $vde, $vdf, $vdg, $vdh, $vdi, $vdj, $vdk, $vdl, $vdm, $vdn, $vdo, $vdp, $vdq, $vdr, $vds, $vdt, $vdu, $vdv); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max($vaa, $vab, $vac, $vad, $vae, $vaf, $vag, $vah, $vai, $vaj, $vak, $val, $vam, $van, $vao, $vap, $vaq, $var, $vas, $vat, $vau, $vav, $vaw, $vax, $vay, $vaz, $vba, $vbb, $vbc, $vbd, $vbe, $vbf, $vbg, $vbh, $vbi, $vbj, $vbk, $vbl, $vbm, $vbn, $vbo, $vbp, $vbq, $vbr, $vbs, $vbt, $vbu, $vbv, $vbw, $vbx, $vby, $vbz, $vca, $vcb, $vcc, $vcd, $vce, $vcf, $vcg, $vch, $vci, $vcj, $vck, $vcl, $vcm, $vcn, $vco, $vcp, $vcq, $vcr, $vcs, $vct, $vcu, $vcv, $vcw, $vcx, $vcy, $vcz, $vda, $vdb, $vdc, $vdd, $vde, $vdf, $vdg, $vdh, $vdi, $vdj, $vdk, $vdl, $vdm, $vdn, $vdo, $vdp, $vdq, $vdr, $vds, $vdt, $vdu, $vdv, $vdw, $vdx, $vdy, $vdz, $vea, $veb, $vec, $ved, $vee, $vef, $veg, $veh, $vei, $vej, $vek, $vel, $vem, $ven, $veo, $vep, $veq, $ver, $ves, $vet, $veu); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = max(max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2), max(1, 2)); end
+validate: 0 ~
+run: 0 ~
+
+# A rule that ends in the middle of a string, a group or a header, and escaped quotes
+# in the group around a string.
+
+rule: if 1 == 1 then $a = 'abc\
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ('abc
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ('abc\
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ('a
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (1
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (-
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = '
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = "abc\"
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ((1)
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = ((1
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (NULL
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (NUL)); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = $
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $
+validate: 0 ~
+run: 0 ~
+
+rule: on
+validate: 0 ~
+run: 0 ~
+
+rule: on foo(
+validate: 0 ~
+run: 0 ~
+
+rule: on foo($a
+validate: 0 ~
+run: 0 ~
+
+rule: on foo($a,
+validate: 0 ~
+run: 0 ~
+
+# The same messages for a rule that ends right behind the error, and for an event
+# with a constant as argument.
+
+rule: on foo(1
+validate: 0 ~
+run: 0 ~
+
+rule: on foo(1) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo('a') then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = 1)
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = 1); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = (1; end
 validate: 0 ~
 run: 0 ~

@@ -1445,6 +1445,126 @@ static int test_ref_null(void) {
   return 0;
 }
 
+static void free_test_rules(struct rules_t ***rules, uint8_t *nrrules) {
+  int y = 0;
+  for(y=0;y<*nrrules;y++) {
+    struct varstack_t *table = (struct varstack_t *)(*rules)[y]->userdata;
+    if(table != NULL) {
+      FREE(table->array);
+      FREE(table);
+      (*rules)[y]->userdata = NULL;
+    }
+  }
+  rules_gc(rules, nrrules);
+}
+
+/*
+ * The memory pools of a ruleset are a chain, a pool that is too small is
+ * skipped, and the accessors of the stack refuse a position that is not
+ * there or a value of another type.
+ */
+static int test_api_edges(void) {
+  struct rules_t **test_rules = NULL;
+  uint8_t test_nrrules = 0;
+  unsigned char pool[MEMPOOL_SIZE], pool2[MEMPOOL_SIZE], tiny[8];
+  struct pbuf mem, mem2, small;
+
+  memset(pool, 0, sizeof(pool));
+  memset(tiny, 0, sizeof(tiny));
+  memset(&mem, 0, sizeof(mem));
+  memset(&small, 0, sizeof(small));
+  memset(pool2, 0, sizeof(pool2));
+  memset(&mem2, 0, sizeof(mem2));
+  mem2.payload = pool2;
+  mem2.tot_len = sizeof(pool2);
+  mem.payload = pool;
+  mem.tot_len = sizeof(pool);
+  small.payload = tiny;
+  small.tot_len = sizeof(tiny);
+
+  memset(&rule_options, 0, sizeof(struct rule_options_t));
+  rule_options.is_variable_cb = is_variable;
+  rule_options.is_event_cb = is_event;
+  rule_options.done_cb = rule_done_cb;
+  rule_options.vm_value_set = vm_value_set;
+  rule_options.vm_value_get = vm_value_get;
+  rule_options.event_cb = event_cb;
+
+  char source[] = "on foo then $probe = 1; end";
+  struct pbuf input;
+  memset(&input, 0, sizeof(input));
+  input.payload = source;
+  input.tot_len = strlen(source);
+
+  /* No pool is large enough */
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &small, NULL) != -1) {
+    return __LINE__;
+  }
+  free_test_rules(&test_rules, &test_nrrules);
+
+  /* Input that holds no rule */
+  input.tot_len = 0;
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) != 1) {
+    return __LINE__;
+  }
+  input.tot_len = strlen(source);
+  source[0] = 0;
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) != 1) {
+    return __LINE__;
+  }
+  source[0] = 'o';
+
+  /* The first pool is too small, the second one is used */
+  small.next = &mem;
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &small, NULL) != 0) {
+    return __LINE__;
+  }
+  if(test_nrrules != 1 || rule_by_nr(test_rules, test_nrrules, 0) == NULL ||
+     strcmp(rule_by_nr(test_rules, test_nrrules, 0), "foo") != 0 ||
+     rule_by_nr(test_rules, test_nrrules, 1) != NULL) {
+    return __LINE__;
+  }
+
+  free_test_rules(&test_rules, &test_nrrules);
+
+  /* The input lies in a pool that has no room for the rule next to it */
+  memcpy(&pool[64], "on foo then $probe = 1; end", 28);
+  input.tot_len = 27;
+  input.payload = &pool[64];
+  input.len = 0;
+  mem.next = &mem2;
+  if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) != 0) {
+    return __LINE__;
+  }
+  if(test_nrrules != 1) {
+    return __LINE__;
+  }
+
+  /* A position that is not on the stack, and a value of another type */
+  rules_ref("not a string of a rule");
+  rules_unref("not a string of a rule");
+  if(rules_type(0) != 0 || rules_tostring(0) != NULL ||
+     rules_tointeger(0) != 0 || rules_tofloat(0) != 0) {
+    return __LINE__;
+  }
+  rules_pushinteger(5);
+  rules_pushfloat(1.5f);
+  if(rules_tostring(1) != NULL || rules_tointeger(2) != 0 || rules_tofloat(1) != 0) {
+    return __LINE__;
+  }
+  rules_pushstring((char *)"abc");
+  if(rules_type(3) != VCHAR || rules_tointeger(3) != 0 || rules_tofloat(3) != 0 ||
+     strcmp(rules_tostring(3), "abc") != 0) {
+    return __LINE__;
+  }
+  while(rules_gettop() > 0) {
+    rules_remove(1);
+  }
+
+  free_test_rules(&test_rules, &test_nrrules);
+  return 0;
+}
+
 int main(void) {
   test_rounding_int_range();
   int nrtests = sizeof(unittests)/sizeof(unittests[0]), i = 0;
@@ -1579,6 +1699,12 @@ int main(void) {
 
   if(test_ref_null() != 0) {
     fprintf(stderr, "FAIL: rules_ref / rules_unref with NULL\n");
+    return 1;
+  }
+
+  int api = test_api_edges();
+  if(api != 0) {
+    fprintf(stderr, "FAIL: pool chain and stack accessors (line %d)\n", api);
     return 1;
   }
 

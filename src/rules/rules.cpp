@@ -1117,14 +1117,12 @@ static int8_t rule_prepare(char **text,
       }
     } else if(isdigit(current) || (current == '-' && pos < *len && isdigit(next))) {
       if(ctx == TCEVENT) {
-        /* LCOV_EXCL_START*/
         /* FIXME */
         if((*len - pos) > 5) {
           logprintf_P(F("ERROR: event arguments can only contain variables at '%.5s...'"), &(*text)[pos]);
         } else {
           logprintf_P(F("ERROR: event arguments can only contain variables at '%.5s'"), &(*text)[pos]);
         }
-        /* LCOV_EXCL_STOP*/
         return -1;
       }
       uint16_t newlen = 0;
@@ -1580,14 +1578,12 @@ static int8_t rule_prepare(char **text,
       }
       nrhooks--;
       if(nrhooks < 0) {
-        /* LCOV_EXCL_START*/
         /* FIXME */
         if((*len - pos) > 5) {
           logprintf_P(F("ERROR: missing matching '(' at '%.5s...'"), &(*text)[pos]);
         } else {
           logprintf_P(F("ERROR: missing matching '(' at '%.5s'"), &(*text)[pos]);
         }
-        /* LCOV_EXCL_STOP*/
         return -1;
       }
       pos++;
@@ -1895,10 +1891,8 @@ static int8_t rule_prepare(char **text,
 
     if(nrblocks == 0) {
       if(nrhooks > 0) {
-        /* LCOV_EXCL_START*/
         /* FIXME */
         logprintf_P(F("ERROR: missing matching ')'"), &(*text)[pos]);
-        /* LCOV_EXCL_STOP*/
         return -1;
       }
 
@@ -1927,11 +1921,9 @@ static int8_t rule_prepare(char **text,
   }
 
   if(nrhooks > 0) {
-    /* LCOV_EXCL_START*/
     /* FIXME */
     logprintf_P(F("ERROR: missing matching ')'"), &(*text)[pos]);
     return -1;
-    /* LCOV_EXCL_STOP*/
   }
 
   *bcsize += sizeof(struct vm_top_t);
@@ -4255,12 +4247,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               ret = TEVENT;
               pos += 2;
             } break;
-            /* LCOV_EXCL_START*/
             default: {
               logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
               return -1;
             } break;
-            /* LCOV_EXCL_STOP*/
           }
         } else {
           if(lexer_peek(text, pos, &type, &start, &len) < 0) {
@@ -5085,10 +5075,8 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TTHEN: {
           } break;
           default: {
-            /* LCOV_EXCL_START*/
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
-            /* LCOV_EXCL_STOP*/
           } break;
         }
 
@@ -6234,10 +6222,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
     if(c == 0) {
       if(rule_functions[b].callback() != 0) {
-        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: function call '%s' failed"), rule_functions[b].name);
         return -1;
-        /* LCOV_EXCL_STOP*/
       }
       /*
        * A call without a result slot has "a" 0. That also maps to heap offset 4,
