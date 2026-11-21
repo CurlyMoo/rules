@@ -1089,8 +1089,8 @@ static int8_t rule_prepare(char **text,
             setval((*text)[tpos+x], '\\');
             current = 't';
           } else if(current == '\\' && next == 'n') {
-            s+=2;
-            len-=2;
+            s++;
+            len--;
             current = 10;
           } else if(current == '\\' && next == 't') {
             s++;

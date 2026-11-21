@@ -2584,6 +2584,18 @@ rule: if 3 == 3 then $a = concat(2, 3); if 3 == 3 then $a = concat(2, 3); end en
 validate: 159 [1]$a = 23
 run: 159 [1]$a = 23
 
+# A \n in a string is one new line, the character behind it is kept. A \t was
+# already handled this way.
+rule: if 1 == 1 then $a = "x\ny"; end
+validate: 123 [1]$a = x
+| y
+run: 123 [1]$a = x
+| y
+
+rule: if 1 == 1 then $a = 'x\ty'; end
+validate: 123 [1]$a = x	y
+run: 123 [1]$a = x	y
+
 fail: 1
 
 rule:  
