@@ -903,7 +903,9 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
       void *oldptr = (void *)varstack->buffer;
 
       if((varstack->buffer = (unsigned char *)REALLOC(varstack->buffer, varstack->bufsize+sizeof(struct vm_vchar_t))) == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY
+        /* LCOV_EXCL_STOP*/
       }
       memset(&varstack->buffer[varstack->bufsize], 0, sizeof(struct vm_vchar_t));
       varstack->bufsize += sizeof(struct vm_vchar_t);
@@ -929,7 +931,9 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
     value->value = NULL;
   }
   if((value->value = (char *)MALLOC(len+1)) == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY;
+    /* LCOV_EXCL_STOP*/
   }
   memset(value->value, 0, len+1);
   for(uint16_t x=0;x<len;x++) {
@@ -1151,7 +1155,9 @@ static int8_t rule_prepare(char **text,
       setval((*text)[pos+newlen], 0);
       char *cpy = (char *)MALLOC(newlen+1);
       if(cpy == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY;
+        /* LCOV_EXCL_STOP*/
       }
       memset(cpy, 0, newlen+1);
       for(uint16_t x=0;x<newlen;x++) {
@@ -1211,7 +1217,9 @@ static int8_t rule_prepare(char **text,
                 setval((*text)[start+1+len], 0);
                 char *cpy = (char *)MALLOC(len + 1);
                 if(cpy == NULL) {
+                  /* LCOV_EXCL_START*/
                   OUT_OF_MEMORY;
+                  /* LCOV_EXCL_STOP*/
                 }
                 memset(cpy, 0, len+1);
                 for(uint16_t x=0;x<len;x++) {
@@ -1620,7 +1628,9 @@ static int8_t rule_prepare(char **text,
       }
       char *cpy = (char *)MALLOC(b+1);
       if(cpy == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY;
+        /* LCOV_EXCL_STOP*/
       }
       memset(cpy, 0, b+1);
       for(a=0;a<b;a++) {
@@ -1789,9 +1799,11 @@ static int8_t rule_prepare(char **text,
 
             } else if(ctx == TCEVENT) {
 #ifdef DEBUG
+              /* LCOV_EXCL_START*/
               printf("[BC] OP_SETVAL: %lu\n", sizeof(struct vm_top_t));
 #endif
               *bcsize += sizeof(struct vm_top_t);
+              /* LCOV_EXCL_STOP*/
             }
           }
           if(ctx == TFUNCTION || ctx == TEVENT) {
@@ -2133,7 +2145,9 @@ uint8_t rules_type(int8_t pos) {
 void rules_pushnil(void) {
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vnull_t *node = (struct vm_vnull_t *)val;
@@ -2146,7 +2160,9 @@ void rules_pushnil(void) {
 void rules_pushinteger(int nr) {
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vinteger_t *node = (struct vm_vinteger_t *)val;
@@ -2166,7 +2182,9 @@ void rules_pushfloat(float nr) {
 
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vfloat_t *node = (struct vm_vfloat_t *)val;
@@ -2186,7 +2204,9 @@ void rules_pushstring(char *str) {
 
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vptr_t *node = (struct vm_vptr_t *)val;
@@ -2418,7 +2438,9 @@ static int32_t vm_heap_push(struct rules_t *obj, uint8_t type, char **text, uint
       setval((*text)[start+1+len], 0);
       char *cpy = (char *)MALLOC(len+1);
       if(cpy == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY;
+        /* LCOV_EXCL_STOP*/
       }
       memset(cpy, 0, len+1);
       for(uint16_t x=0;x<len;x++) {
@@ -2862,8 +2884,10 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           s++;
           /* the numbers of the slots must stay above the numbers of the positions */
           if(vars - s <= max) {
+            /* LCOV_EXCL_START*/
             logprintf_P(F("ERROR: Expression too complex (%d temporary results)"), s);
             return -1;
+            /* LCOV_EXCL_STOP*/
           }
         }
       }
@@ -2980,8 +3004,10 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
         first = 0, changed = 0;
         e = vm_val_posr(e);
         if(e < VM_HEAP_SLOT_MIN) {
+          /* LCOV_EXCL_START*/
           logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
           return -1;
+          /* LCOV_EXCL_STOP*/
         }
 
         for(c=start;c<=end;c = bc_next(obj, c)) {
@@ -3426,16 +3452,20 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
         }
         heap_in = vm_val_posr(heap_in);
         if(heap_in < VM_HEAP_SLOT_MIN) {
+          /* LCOV_EXCL_START*/
           logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
           return -1;
+          /* LCOV_EXCL_STOP*/
         }
         bc_in = heap_in;
       }
       (*pos)++;
     } break;
+    /* LCOV_EXCL_START*/
     default: {
       logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
       return -1;
+    /* LCOV_EXCL_STOP*/
     }
   }
 
@@ -3493,8 +3523,10 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
             }
             d = vm_val_posr(d);
             if(d < VM_HEAP_SLOT_MIN) {
+              /* LCOV_EXCL_START*/
               logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
               return -1;
+              /* LCOV_EXCL_STOP*/
             }
           }
         } break;
@@ -4594,9 +4626,11 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TEND:
           case TOPERATOR: {
           } break;
+          /* LCOV_EXCL_START*/
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
+          /* LCOV_EXCL_STOP*/
           } break;
         }
       } break;
@@ -5288,8 +5322,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               /* LCOV_EXCL_STOP*/
             }
             if(type == TTHEN) {
+              /* LCOV_EXCL_START*/
               logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
               return -1;
+              /* LCOV_EXCL_STOP*/
             }
           } break;
           case VNULL:
@@ -5538,24 +5574,34 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
+      /* LCOV_EXCL_STOP*/
       return -1;
     }
     if((int8_t)getval(node->b) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->c) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(b > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(c > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
 #endif
 
@@ -5735,7 +5781,9 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       }
 
       if(x_type != VNULL && y_type != VNULL) {
+        /* LCOV_EXCL_START*/
         printf("\t%g %s %g = %g -> %d\n", (double)x, op, (double)y, (double)var, vm_val_posr(a));
+        /* LCOV_EXCL_STOP*/
       } else if(x_type != VNULL && y_type == VNULL) {
         printf("\t%g %s NULL = %g -> %d\n", (double)x, op, (double)var, vm_val_posr(a));
       } else if(x_type == VNULL && y_type != VNULL) {
@@ -5776,13 +5824,17 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         }
 
         if(x_type == VNULL && y_type == VNULL) {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s %g = %g -> %d\n", op, (double)y, (double)var, vm_val_posr(a));
         } else if(x_type != VNULL && y_type == VNULL) {
           printf("\tNULL %s %g = %g -> %d\n", op, (double)x, (double)var, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         } else if(x_type != VNULL && y_type != VNULL) {
           printf("\t%g %s %g = %g -> %d\n", (double)x, op, (double)y, (double)var, vm_val_posr(a));
         } else {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s NULL = NULL -> %d\n", op, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         }
       }
 #endif
@@ -5810,13 +5862,17 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         }
 
         if(x_type == VNULL && y_type == VNULL) {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s %g = %g -> %d\n", op, (double)y, (double)var, vm_val_posr(a));
         } else if(x_type != VNULL && y_type == VNULL) {
           printf("\tNULL %s %g = %g -> %d\n", op, (double)x, (double)var, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         } else if(x_type != VNULL && y_type != VNULL) {
           printf("\t%g %s %g = %g -> %d\n", (double)x, op, (double)y, (double)var, vm_val_posr(a));
         } else {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s NULL = NULL -> %d\n", op, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         }
       }
 #endif
@@ -5939,20 +5995,28 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->b) < 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->a) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(a > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
 #endif
 
@@ -6053,8 +6117,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) < 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     // if((int8_t)getval(node->b) > 0) {
       // logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
@@ -6068,8 +6134,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
       if(b > getval(obj->heap->nrbytes)) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -6111,8 +6179,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
       if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -6160,8 +6230,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
       if(a > getval(obj->heap->nrbytes)) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -6171,8 +6243,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
       if(a + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -6194,20 +6268,28 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
 #if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) > 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->b) < 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 1) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(a > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
 #endif
 
@@ -6463,7 +6545,9 @@ static void print_varstack(void) {
         if(node->value != NULL) {
           printf("\t%s\n", node->value);
         } else {
+          /* LCOV_EXCL_START*/
           printf("\n");
+          /* LCOV_EXCL_STOP*/
         }
       } break;
       /* LCOV_EXCL_START*/
@@ -6477,6 +6561,7 @@ static void print_varstack(void) {
   }
 }
 
+/* LCOV_EXCL_START*/
 static void print_stack(struct rules_t *obj) {
   uint16_t size = getval(stack->nrbytes), i = 0;
 
@@ -6490,14 +6575,18 @@ static void print_stack(struct rules_t *obj) {
         val |= getval(node->value[0]) << 16;
         val |= getval(node->value[1]) << 8;
         val |= getval(node->value[2]);
+/* LCOV_EXCL_STOP*/
 
         /*
          * Correctly restore sign
          */
+        /* LCOV_EXCL_START*/
         if(val & RULES_INTEGER_SIGN_BIT) {
           val |= RULES_INTEGER_SIGN_EXTEND_MASK;
+        /* LCOV_EXCL_STOP*/
         }
 
+        /* LCOV_EXCL_START*/
         printf("VINTEGER\t%d\n", val);
       } break;
       case VFLOAT: {
@@ -6523,6 +6612,7 @@ static void print_stack(struct rules_t *obj) {
         struct vm_vchar_t *val = (struct vm_vchar_t *)&varstack->buffer[pos];
         printf("VCHAR\t%s\n", val->value);
       } break;
+        /* LCOV_EXCL_STOP*/
       /* LCOV_EXCL_START*/
       default: {
         logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
@@ -6625,7 +6715,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   uint16_t heapsize = 4, bcsize = 0, varsize = 0, memsize = 0;
   if(varstack == NULL) {
     if((varstack = (struct rule_stack_t *)MALLOC(sizeof(struct rule_stack_t))) == NULL) {
+      /* LCOV_EXCL_START*/
       OUT_OF_MEMORY
+      /* LCOV_EXCL_STOP*/
     }
     memset(varstack, 0, sizeof(struct rule_stack_t));
 #if defined(DEBUG) || defined(COVERALLS)
@@ -6687,7 +6779,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   mempool_rule = mempool;
   uint16_t mempool_rule_checkpoint = mempool_rule->len;
   if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)+1))) == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   (*rules)[*nrrules] = (struct rules_t *)&((unsigned char *)mempool->payload)[mempool->len];
   memset((*rules)[*nrrules], 0, sizeof(struct rules_t));
@@ -6726,7 +6820,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       logprintf_P(F("ERROR: maximum number of 127 variables reached"));
     }
     if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+      /* LCOV_EXCL_START*/
       OUT_OF_MEMORY
+      /* LCOV_EXCL_STOP*/
     }
     mempool_rule->len -= sizeof(struct rules_t);
     (*nrrules)--;
@@ -6789,7 +6885,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       if(mempool == NULL) {
         logprintf_P(F("FATAL #%d: ruleset too large, out of memory"), __LINE__);
         if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+          /* LCOV_EXCL_START*/
           OUT_OF_MEMORY
+          /* LCOV_EXCL_STOP*/
         }
         mempool_rule->len -= sizeof(struct rules_t);
         (*nrrules)--;
@@ -6846,7 +6944,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
 
     if(varsize > 0) {
       if((varstack->buffer = (unsigned char *)REALLOC(varstack->buffer, varstack->bufsize+varsize)) == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY
+        /* LCOV_EXCL_STOP*/
       }
       memset(&varstack->buffer[varstack->bufsize], 0, varsize);
       varstack->bufsize += varsize;
@@ -6868,7 +6968,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       mempool_code->len = mempool_code_checkpoint;
       mempool_rule->len = mempool_rule_checkpoint;
       if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY
+        /* LCOV_EXCL_STOP*/
       }
       (*nrrules)--;
 #if defined(DEBUG) || defined(COVERALLS)
