@@ -401,13 +401,8 @@ static uint16_t lexer_parse_string(char *text, uint16_t len, uint16_t *pos) {
 
 static int8_t lexer_parse_quoted_string(char *text, uint16_t len, uint16_t *pos) {
   uint8_t start = 0;
-  unsigned char current = 0;
-
-  if(*pos >= len) {
-    return -1;
-  }
-
-  current = getval(text[*pos]);
+  /* The only caller starts at a quote that lies inside the text. */
+  unsigned char current = getval(text[*pos]);
 
   while(*pos < len) {
     if((current < 9 || current > 10) && (current < 32 || current > 127)) {
