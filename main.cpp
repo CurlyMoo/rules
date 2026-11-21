@@ -1578,6 +1578,45 @@ static int test_api_edges(void) {
   return 0;
 }
 
+/*
+ * The library takes any name the host accepts as an event, but a name that
+ * holds a control character can not be stored in the bytecode.
+ */
+static int8_t is_event_control_character(char *text, uint16_t size) {
+  if(size == 3 && text[0] == 'e' && text[1] == 1 && text[2] == 'v') {
+    return 0;
+  }
+  return -1;
+}
+
+static int test_invalid_event_name(void) {
+  struct rules_t **test_rules = NULL;
+  uint8_t test_nrrules = 0;
+  unsigned char pool[MEMPOOL_SIZE];
+  struct pbuf mem, input;
+  char source[] = "on foo then e\1v; end";
+
+  memset(pool, 0, sizeof(pool));
+  memset(&mem, 0, sizeof(mem));
+  memset(&input, 0, sizeof(input));
+  mem.payload = pool;
+  mem.tot_len = sizeof(pool);
+  input.payload = source;
+  input.tot_len = strlen(source);
+
+  memset(&rule_options, 0, sizeof(struct rule_options_t));
+  rule_options.is_variable_cb = is_variable;
+  rule_options.is_event_cb = is_event_control_character;
+  rule_options.done_cb = rule_done_cb;
+  rule_options.vm_value_set = vm_value_set;
+  rule_options.vm_value_get = vm_value_get;
+  rule_options.event_cb = event_cb;
+
+  int ret = rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL);
+  free_test_rules(&test_rules, &test_nrrules);
+  return ret == -1 ? 0 : __LINE__;
+}
+
 int main(void) {
   test_rounding_int_range();
   int nrtests = sizeof(unittests)/sizeof(unittests[0]), i = 0;
@@ -1718,6 +1757,12 @@ int main(void) {
   int api = test_api_edges();
   if(api != 0) {
     fprintf(stderr, "FAIL: pool chain and stack accessors (line %d)\n", api);
+    return 1;
+  }
+
+  int name = test_invalid_event_name();
+  if(name != 0) {
+    fprintf(stderr, "FAIL: event name with a control character (line %d)\n", name);
     return 1;
   }
 
