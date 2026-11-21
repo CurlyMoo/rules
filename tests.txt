@@ -2657,6 +2657,15 @@ rule: if 1 == 1 then $a = ("a\"b"); end
 validate: 123 [1]$a = a"b
 run: 123 [1]$a = a"b
 
+# ceil and floor of a number that does not fit in an integer
+rule: if 1 == 1 then $a = ceil(1000000 * 1000000 + 0.5); end
+validate: 127 [1]$a = 1e+12
+run: 127 [1]$a = 1e+12
+
+rule: if 1 == 1 then $a = floor(1000000 * 1000000 + 0.5); end
+validate: 127 [1]$a = 1e+12
+run: 127 [1]$a = 1e+12
+
 fail: 1
 
 rule:  
@@ -3569,5 +3578,18 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 1 == 1 then $a = (1; end
+validate: 0 ~
+run: 0 ~
+
+# A result that is not a number and a concat that does not fit in 255 characters
+rule: if 1 == 1 then $a = ceil(1000000 * 1000000 * 1000000 * 1000000 * 1000000 * 1000000 * 1000000); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = floor(1000000 * 1000000 * 1000000 * 1000000 * 1000000 * 1000000 * 1000000); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = concat('${STRING_255}', 'a'); $b = 1; end
 validate: 0 ~
 run: 0 ~

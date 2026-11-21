@@ -88,15 +88,19 @@ int8_t rule_function_round_callback(void) {
   } else {
     if(y == 2) {
       int needed = snprintf(NULL, 0, "%.*f", dec, (double)x);
+      /* LCOV_EXCL_START*/
       if(needed < 0) {
         rules_pushnil();
         return -1;
       }
+      /* LCOV_EXCL_STOP*/
       size_t size = (size_t)needed + 1;
       char *buf = (char *)MALLOC(size);
+      /* LCOV_EXCL_START*/
       if(buf == NULL) {
         OUT_OF_MEMORY
       }
+      /* LCOV_EXCL_STOP*/
       memset(buf, 0, size);
       snprintf((char *)buf, size, "%.*f", dec, (double)x);
 #ifdef DEBUG

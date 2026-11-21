@@ -35,26 +35,32 @@ int8_t rule_function_concat_callback(void) {
       } break;
       case VINTEGER: {
         int needed = snprintf(NULL, 0, "%d", rules_tointeger(y));
+        /* LCOV_EXCL_START*/
         if(needed < 0) {
           invalid_length = 1;
           break;
         }
+        /* LCOV_EXCL_STOP*/
         add = (size_t)needed;
       } break;
       case VFLOAT: {
         int needed = snprintf(NULL, 0, "%g", (double)rules_tofloat(y));
+        /* LCOV_EXCL_START*/
         if(needed < 0) {
           invalid_length = 1;
           break;
         }
+        /* LCOV_EXCL_STOP*/
         add = (size_t)needed;
       } break;
       case VCHAR: {
         const char *value = rules_tostring(y);
+        /* LCOV_EXCL_START*/
         if(value == NULL) {
           invalid_length = 1;
           break;
         }
+        /* LCOV_EXCL_STOP*/
         add = strlen(value);
       } break;
     }
@@ -75,14 +81,17 @@ int8_t rule_function_concat_callback(void) {
   }
 
   char *tmp = (char *)MALLOC(len+1);
+  /* LCOV_EXCL_START*/
   if(tmp == NULL) {
     OUT_OF_MEMORY
   }
+  /* LCOV_EXCL_STOP*/
   memset(tmp, 0, len+1);
   for(y=1;y<=nr;y++) {
     switch(rules_type(y)) {
       case VNULL: {
         int written = snprintf(&tmp[offset], len+1-offset, "NULL");
+        /* LCOV_EXCL_START*/
         if(written < 0 || (size_t)written >= len+1-offset) {
           FREE(tmp);
           while(nr > 0) {
@@ -91,10 +100,12 @@ int8_t rule_function_concat_callback(void) {
           rules_pushnil();
           return -1;
         }
+        /* LCOV_EXCL_STOP*/
         offset += (size_t)written;
       } break;
       case VINTEGER: {
         int written = snprintf(&tmp[offset], len+1-offset, "%d", rules_tointeger(y));
+        /* LCOV_EXCL_START*/
         if(written < 0 || (size_t)written >= len+1-offset) {
           FREE(tmp);
           while(nr > 0) {
@@ -103,10 +114,12 @@ int8_t rule_function_concat_callback(void) {
           rules_pushnil();
           return -1;
         }
+        /* LCOV_EXCL_STOP*/
         offset += (size_t)written;
       } break;
       case VFLOAT: {
         int written = snprintf(&tmp[offset], len+1-offset, "%g", (double)rules_tofloat(y));
+        /* LCOV_EXCL_START*/
         if(written < 0 || (size_t)written >= len+1-offset) {
           FREE(tmp);
           while(nr > 0) {
@@ -115,10 +128,12 @@ int8_t rule_function_concat_callback(void) {
           rules_pushnil();
           return -1;
         }
+        /* LCOV_EXCL_STOP*/
         offset += (size_t)written;
       } break;
       case VCHAR: {
         int written = snprintf(&tmp[offset], len+1-offset, "%s", rules_tostring(y));
+        /* LCOV_EXCL_START*/
         if(written < 0 || (size_t)written >= len+1-offset) {
           FREE(tmp);
           while(nr > 0) {
@@ -127,6 +142,7 @@ int8_t rule_function_concat_callback(void) {
           rules_pushnil();
           return -1;
         }
+        /* LCOV_EXCL_STOP*/
         offset += (size_t)written;
       } break;
     }
