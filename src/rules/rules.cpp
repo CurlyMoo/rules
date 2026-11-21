@@ -311,38 +311,31 @@ static int32_t is_operator(char *text, uint16_t *pos, uint16_t size) {
   return -1;
 }
 
-static int8_t lexer_parse_number(char *text, uint16_t len, uint16_t *pos) {
+/*
+ * The only caller starts at a digit or at a '-' that is followed by a digit,
+ * with at least one character left.
+ */
+static void lexer_parse_number(char *text, uint16_t len, uint16_t *pos) {
   uint16_t i = 0, nrdot = 0;
-
-  if(*pos >= len) {
-    return -1;
-  }
-
   char current = getval(text[*pos]);
 
-  if(isdigit((unsigned char)current) || current == '-') {
-    /*
-     * The dot cannot be the first character
-     * and we cannot have more than 1 dot
-     */
-    while(*pos < len &&
-        (
-          isdigit((unsigned char)current) ||
-          (i == 0 && current == '-') ||
-          (i > 0 && nrdot == 0 && current == '.')
-        )
-      ) {
-      if(current == '.') {
-        nrdot++;
-      }
-      (*pos)++;
-      current = getval(text[*pos]);
-      i++;
+  /*
+   * The dot cannot be the first character
+   * and we cannot have more than 1 dot
+   */
+  while(*pos < len &&
+      (
+        isdigit((unsigned char)current) ||
+        (i == 0 && current == '-') ||
+        (i > 0 && nrdot == 0 && current == '.')
+      )
+    ) {
+    if(current == '.') {
+      nrdot++;
     }
-
-    return 0;
-  } else {
-    return -1;
+    (*pos)++;
+    current = getval(text[*pos]);
+    i++;
   }
 }
 
