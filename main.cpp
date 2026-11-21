@@ -1561,6 +1561,19 @@ static int test_api_edges(void) {
     rules_remove(1);
   }
 
+  /*
+   * A string that does not fit on a full stack is not referenced by anything.
+   * The next string recycles its entry and has to free that string first.
+   */
+  for(int k=0;k<20000;k++) {
+    rules_pushinteger(k);
+  }
+  rules_pushstring((char *)"does not fit");
+  rules_pushstring((char *)"recycles it");
+  while(rules_gettop() > 0) {
+    rules_remove(1);
+  }
+
   free_test_rules(&test_rules, &test_nrrules);
   return 0;
 }

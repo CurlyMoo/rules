@@ -805,6 +805,8 @@ static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16
  * Compile with RULES_PEEK_VERIFY to check every answer of the cache against the
  * walk from the first token.
  */
+
+/* LCOV_EXCL_START*/
 static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len) {
   int16_t ret = lexer_peek_walk(text, skip, type, start, len, 1);
 #ifdef RULES_PEEK_VERIFY
@@ -818,6 +820,7 @@ static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *s
 #endif
   return ret;
 }
+/* LCOV_EXCL_STOP*/
 
 /* Discard variable entries appended while compiling a rule that failed. */
 static void varstack_rollback(uint16_t nrbytes) {
@@ -5576,8 +5579,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     if((int8_t)getval(node->a) >= 0) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
-      /* LCOV_EXCL_STOP*/
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->b) >= 0) {
       /* LCOV_EXCL_START*/
