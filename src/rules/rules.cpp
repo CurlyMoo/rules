@@ -1417,11 +1417,6 @@ static int8_t rule_prepare(char **text,
         return -1;
       }
 
-      if(ctx == TCEVENT || ctx == TTHEN) {
-        logprintf_P(F("ERROR: nested 'on' block"));
-        return -1;
-      }
-
       ctx = TCEVENT;
 
       {
@@ -4101,19 +4096,15 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
         paren_depth++;
       } else if(type == RPAREN) {
-        if(paren_depth == 0) {
-          logprintf_P(F("ERROR: Unexpected ')'"));
-          return -1;
+        /* The tokenizer refuses a ')' without a '(' */
+        if(paren_depth > 0) {
+          paren_depth--;
         }
-        paren_depth--;
       } else if(type == TCOMMA) {
         if(paren_depth == 0 || (paren_call & (1UL << (paren_depth-1))) == 0) {
           logprintf_P(F("ERROR: Unexpected ',' outside a function call"));
           return -1;
         }
-      } else if(type == TEOF && paren_depth != 0) {
-        logprintf_P(F("ERROR: Missing ')'"));
-        return -1;
       }
 
       prevprev = prev;
