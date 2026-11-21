@@ -18,6 +18,15 @@ if(COVERALLS)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} --coverage") # enabling coverage
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} --coverage") # enabling coverage
   add_definitions(-DCOVERALLS)
+  # The flags of the build type come after CMAKE_C(XX)_FLAGS, so -O3 of a
+  # Release build would win over -O0. Inlined and optimised code gives wrong
+  # coverage (functions that are "not hit" while their lines are).
+  set(CMAKE_C_FLAGS_RELEASE "")
+  set(CMAKE_CXX_FLAGS_RELEASE "")
+  set(CMAKE_C_FLAGS_RELWITHDEBINFO "")
+  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "")
+  set(CMAKE_C_FLAGS_MINSIZEREL "")
+  set(CMAKE_CXX_FLAGS_MINSIZEREL "")
 endif()
 
 string(TOUPPER ${CMAKE_BUILD_TYPE} BUILD_TYPE)
