@@ -3593,3 +3593,8 @@ run: 0 ~
 rule: if 1 == 1 then $a = concat('${STRING_255}', 'a'); $b = 1; end
 validate: 0 ~
 run: 0 ~
+
+# An event name that ends the rule
+rule: on foo
+validate: 0 ~
+run: 0 ~
