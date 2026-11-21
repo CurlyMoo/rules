@@ -1277,25 +1277,6 @@ static int8_t rule_prepare(char **text,
           }
         }
       }
-      /*
-       * Tokens are written in place over the text that is being parsed. A
-       * number takes one byte more than its source text (a type byte), which
-       * is only available when whitespace was skipped before it. Without that
-       * byte the type byte overwrites the first digit and the next character
-       * of the rule, so `if(1 == 1)` silently became `if(0 == 1)`.
-       */
-      {
-        uint16_t outlen = (newlen < 4) ? newlen+1 : 5;
-        if(tpos + outlen > pos + newlen) {
-          setval((*text)[pos+newlen], tmp);
-          if((*len - pos) > 5) {
-            logprintf_P(F("ERROR: a space is required before the number at '%.5s...'"), &(*text)[pos]);
-          } else {
-            logprintf_P(F("ERROR: a space is required before the number at '%.5s'"), &(*text)[pos]);
-          }
-          return -1;
-        }
-      }
 
       nrtokens++;
       if(newlen < 4) {
