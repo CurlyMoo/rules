@@ -811,9 +811,16 @@ static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *s
 
 /* Discard variable entries appended while compiling a rule that failed. */
 static void varstack_rollback(uint16_t nrbytes) {
+  /*
+   * The checkpoint is taken after the variable stack was allocated and the
+   * stack only grows while a rule is created, so this can not happen. It is
+   * kept so a wrong checkpoint can not make the loop below run past zero.
+   */
+  /* LCOV_EXCL_START*/
   if(varstack == NULL || nrbytes > getval(varstack->nrbytes)) {
     return;
   }
+  /* LCOV_EXCL_STOP*/
 
   uint16_t current = getval(varstack->nrbytes);
 
