@@ -3118,7 +3118,14 @@ static void bc_math_rename(struct rules_t *obj, int16_t limit, int8_t xA, int8_t
     if(gettype(z->type) == OP_PUSH) {
       if(getval(z->c) == 0) {
         if((int8_t)getval(z->a) == xA) {
+          /*
+           * An operation is followed by the push of its result, and a push can
+           * not be moved, so only the result of the second operation is pushed
+           * (see the case below). The swap is kept symmetrical.
+           */
+          /* LCOV_EXCL_START*/
           setval(z->a, yA);
+          /* LCOV_EXCL_STOP*/
         } else if((int8_t)getval(z->a) == yA) {
           setval(z->a, xA);
         }
