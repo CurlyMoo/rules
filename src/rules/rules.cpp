@@ -598,10 +598,8 @@ static uint16_t lexer_outer_group(char *text, uint16_t len, uint16_t pos, int32_
     if(inner >= len || getval(text[inner]) != '(') {
       break;
     }
+    /* The group at 'pos' is closed, so this group inside it is closed too */
     uint16_t inner_last = lexer_group_end(text, len, inner);
-    if(inner_last == 0) {
-      break;
-    }
     uint16_t after = inner_last+1;
     lexer_parse_skip_characters(text, len, &after);
     if(after != last) {
