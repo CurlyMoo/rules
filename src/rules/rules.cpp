@@ -3255,6 +3255,14 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
         }
       }
     }
+    /*
+     * A loaded variable is the b operand of an operation that was made before
+     * it. The operation is made when its operator is read and the right operand
+     * after that, but the left operand has been loaded before it, so this does
+     * not happen: no test and no random expression gets here. The case for the
+     * c operand is the one above. This is the mirror of it.
+     */
+    /* LCOV_EXCL_START*/
     x = (struct vm_top_t *)&obj->bc.buffer[nrbytes];
     if(gettype(x->type) == OP_GETVAL) {
       tmp1 = nrbytes;
@@ -3312,6 +3320,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
         }
       }
     }
+    /* LCOV_EXCL_STOP*/
 
     x = (struct vm_top_t *)&obj->bc.buffer[nrbytes];
     if(is_op_and_math(gettype(x->type))) {
