@@ -2666,6 +2666,11 @@ rule: if 1 == 1 then $a = floor(1000000 * 1000000 + 0.5); end
 validate: 127 [1]$a = 1e+12
 run: 127 [1]$a = 1e+12
 
+# An operation with a call between it and the operation that makes its right operand
+rule: if 1 == 1 then $x = 2; $y = 3; $z = 4; $a = $z % ($y) % ($x) ^ coalesce(1, 1, $z); end
+validate: 240 [1]$x = 2[1]$y = 3[1]$z = 4[1]$a = 1
+run: 240 [1]$x = 2[1]$y = 3[1]$z = 4[1]$a = 1
+
 fail: 1
 
 rule:  
