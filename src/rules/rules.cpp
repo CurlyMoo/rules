@@ -3718,9 +3718,15 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
     switch(type) {
       case TELSEIF:
       case TIF:{
+        /*
+         * The range is an expression and an expression holds no 'if', so this
+         * is not reached. The size is kept for the move below.
+         */
+        /* LCOV_EXCL_START*/
         if(nr >= start && nr <= end) {
           x += 2;
         }
+        /* LCOV_EXCL_STOP*/
         i += 2;
       } break;
       case VNULL:
@@ -3791,9 +3797,12 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
         i += 2;
       } break;
       case TEOF: {
+        /* A rule ends with 'end', so the end of the text is not in the range */
+        /* LCOV_EXCL_START*/
         if(nr >= start && nr <= end) {
           x += 1;
         }
+        /* LCOV_EXCL_STOP*/
         i += 1;
         loop = 0;
       } break;
