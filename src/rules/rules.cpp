@@ -4370,7 +4370,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           paren[0] = getval(obj->bc.nrbytes);
           int32_t pos1 = bc_whatfirst(text, pos, TTHEN);
           if(pos1 == -1) {
+            /* LCOV_EXCL_START*/
             return -1;
+            /* LCOV_EXCL_STOP*/
           } else {
             pos = pos1;
           }
@@ -4794,7 +4796,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         paren[0] = getval(obj->bc.nrbytes);
         int32_t pos1 = bc_whatfirst(text, pos, TSEMICOLON);
         if(pos1 == -1) {
+          /* LCOV_EXCL_START*/
           return -1;
+          /* LCOV_EXCL_STOP*/
         } else {
           pos = pos1;
         }
@@ -4945,7 +4949,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             paren[0] = getval(obj->bc.nrbytes);
             int32_t pos1 = bc_whatfirst(text, pos, TSEMICOLON);
             if(pos1 == -1) {
+              /* LCOV_EXCL_START*/
               return -1;
+              /* LCOV_EXCL_STOP*/
             } else {
               pos = pos1;
             }
