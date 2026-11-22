@@ -3610,10 +3610,6 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                     break;
                   }
 
-                  if(gettype(z->type) == OP_GETVAL) {
-                    break;
-                  }
-
                   setval(x->type, getval(z->type));
                   setval(x->b, getval(z->b));
                   setval(x->c, getval(z->a));
