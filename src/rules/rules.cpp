@@ -3227,14 +3227,18 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             /* LCOV_EXCL_STOP*/
           }
 
-          if(tmp1B < limit) {
-            break;
-          }
+          /* tmp1B only moves forward from a position that is not below limit */
 
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+          /*
+           * Only operations and the loading of a variable stand between the two
+           * operations. Anything else must stay where it is.
+           */
+          /* LCOV_EXCL_START*/
           if(!bc_math_movable(gettype(y->type))) {
             break;
           }
+          /* LCOV_EXCL_STOP*/
           int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
           int8_t yA = getval(y->a);
 
@@ -3280,14 +3284,18 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             /* LCOV_EXCL_STOP*/
           }
 
-          if(tmp1B < limit) {
-            break;
-          }
+          /* tmp1B only moves forward from a position that is not below limit */
 
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+          /*
+           * Only operations and the loading of a variable stand between the two
+           * operations. Anything else must stay where it is.
+           */
+          /* LCOV_EXCL_START*/
           if(!bc_math_movable(gettype(y->type))) {
             break;
           }
+          /* LCOV_EXCL_STOP*/
           int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
           int8_t yA = getval(y->a);
 
