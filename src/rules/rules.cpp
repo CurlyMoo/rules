@@ -2824,9 +2824,16 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
       return -1;
     }
     for(a=start;a<=end;a = bc_next(obj, a)) {
+      /*
+       * 'end' is an operation of this statement, so the operations up to it
+       * are all valid. This stops a wrong operation in the bytecode from
+       * becoming an index.
+       */
+      /* LCOV_EXCL_START*/
       if(a == -1) {
         break;
       }
+      /* LCOV_EXCL_STOP*/
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
       int8_t d = (int8_t)getval(x->a);
@@ -2936,9 +2943,16 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
     uint8_t offset = 0, first = 1;
     int32_t e = 0;
     for(a=start;a<=end;a = bc_next(obj, a)) {
+      /*
+       * 'end' is an operation of this statement, so the operations up to it
+       * are all valid. This stops a wrong operation in the bytecode from
+       * becoming an index.
+       */
+      /* LCOV_EXCL_START*/
       if(a == -1) {
         break;
       }
+      /* LCOV_EXCL_STOP*/
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
 
