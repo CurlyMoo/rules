@@ -2693,9 +2693,16 @@ static int32_t bc_whatfirst(char **text, uint16_t pos, uint8_t token) {
       break;
     }
     /* LCOV_EXCL_STOP*/
+    /*
+     * The first token is an 'if' or an 'on' and the parentheses are balanced,
+     * so the matching '(' is found before this. It stops pos from running
+     * below zero.
+     */
+    /* LCOV_EXCL_START*/
     if(pos == 0) {
       break;
     }
+    /* LCOV_EXCL_STOP*/
     if(type == LPAREN) {
       nrhooks--;
     }
