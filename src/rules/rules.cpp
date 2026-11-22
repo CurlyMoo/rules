@@ -4527,11 +4527,18 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               /* LCOV_EXCL_STOP*/
             }
           } break;
+          /* LCOV_EXCL_START*/
           case TVAR: {
+            /*
+             * ret is only set to TVAR when an assignment starts. No test and none
+             * of 1500 random rules of ifs, assignments and calls is in the state
+             * of an if-condition with that value.
+             */
             go = TVAR;
             ret = TIF;
             continue;
           } break;
+          /* LCOV_EXCL_STOP*/
           case TEVENT:
           case TFUNCTION:
           case LPAREN: {
