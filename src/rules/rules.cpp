@@ -3033,9 +3033,12 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
         }
 
         for(c=start;c<=end;c = bc_next(obj, c)) {
+          /* 'end' is an operation of this statement, see the loops above */
+          /* LCOV_EXCL_START*/
           if(c == -1) {
             break;
           }
+          /* LCOV_EXCL_STOP*/
           struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[c];
           if(gettype(obj->bc.buffer[c]) != OP_SETVAL &&
              gettype(obj->bc.buffer[c]) != OP_CLEAR &&
