@@ -2730,7 +2730,7 @@ static int32_t bc_whatfirst(char **text, uint16_t pos, uint8_t token) {
 
 static int8_t bc_assign_slots(struct rules_t *obj) {
   int32_t a = 0, c = 0;
-  uint16_t start = 0, end = 0, tmp = 0;
+  uint16_t start = 0, end = 0;
   uint8_t vars = 0, min = 0, max = 0, changed = 0;
 
   while(1) {
@@ -2766,11 +2766,6 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           ) {
           max = MAX(max, (int8_t)getval(node->a));
         }
-        if(tmp > 0 && gettype(obj->bc.buffer[a]) == OP_SETVAL &&
-           gettype(obj->bc.buffer[tmp]) == OP_CLEAR && bc_before(a) >= 0) {
-          end = bc_before(a);
-          break;
-        }
         if(((c = bc_before(a)) >= 0) &&
            ((((int8_t)getval(node->a) < 0 && gettype(obj->bc.buffer[a]) != OP_PUSH)) ||
            gettype(obj->bc.buffer[a]) == OP_JMP ||
@@ -2792,9 +2787,7 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           break;
         }
       }
-      tmp = a;
     }
-    tmp = bc_next(obj, end);
 
     vars = max*2;
     min = vars;
@@ -2950,8 +2943,6 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
 
       int8_t d = (int8_t)getval(x->a);
-
-      tmp = bc_next(obj, a);
 
       /*
        * A pushed string is a number in the variable stack, not a temporary
