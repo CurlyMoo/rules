@@ -999,10 +999,14 @@ static int8_t rule_prepare(char **text,
     /*
      * Only whitespace was left: there is no token to parse. Continuing would
      * read past the end of the text and underflow the token length below.
+     * Every token skips the whitespace behind it and the first iteration is
+     * not reached for whitespace only, so this is a guard that is not reached.
      */
+    /* LCOV_EXCL_START*/
     if(pos >= *len) {
       break;
     }
+    /* LCOV_EXCL_STOP*/
 
     next = 0;
 
