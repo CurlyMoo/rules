@@ -1932,9 +1932,16 @@ static int8_t rule_prepare(char **text,
  * function call, as in concat(concat('x', 1), concat('y', 2)).
  */
 static void varstack_ref_at(uint16_t pos) {
+  /*
+   * The position comes from a pointer that was made from the variable stack,
+   * so this does not happen. It protects against a wrong pointer in the
+   * bytecode.
+   */
+  /* LCOV_EXCL_START*/
   if(varstack == NULL || (uint32_t)pos + sizeof(struct vm_vchar_t) > getval(varstack->nrbytes)) {
     return;
   }
+  /* LCOV_EXCL_STOP*/
   struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[pos];
   if(gettype(varstack->buffer[pos]) == VCHAR && getval(node->fixed) == 0 && getval(node->ref) < 255) {
     setval(node->ref, getval(node->ref)+1);
@@ -1942,9 +1949,16 @@ static void varstack_ref_at(uint16_t pos) {
 }
 
 static void varstack_unref_at(uint16_t pos) {
+  /*
+   * The position comes from a pointer that was made from the variable stack,
+   * so this does not happen. It protects against a wrong pointer in the
+   * bytecode.
+   */
+  /* LCOV_EXCL_START*/
   if(varstack == NULL || (uint32_t)pos + sizeof(struct vm_vchar_t) > getval(varstack->nrbytes)) {
     return;
   }
+  /* LCOV_EXCL_STOP*/
   struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[pos];
   if(gettype(varstack->buffer[pos]) == VCHAR && getval(node->fixed) == 0 && getval(node->ref) > 0) {
     setval(node->ref, getval(node->ref)-1);
