@@ -1561,6 +1561,11 @@ static int test_api_edges(void) {
     rules_remove(1);
   }
 
+  /* A position that is not on the stack has no type */
+  if(rules_type(-1) != 0 || rules_type(-3) != 0) {
+    return __LINE__;
+  }
+
   /*
    * A string that does not fit on a full stack is not referenced by anything.
    * The next string recycles its entry and has to free that string first.
