@@ -2914,9 +2914,16 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
         uint8_t type = gettype(y->type);
         if(type == OP_GETVAL || is_op_and_math(type) ||
            ((type == OP_CALL || type == OP_TEST) && (int8_t)getval(y->a) > 0)) {
+          /*
+           * Every result of a statement has its own number of position, so
+           * no test, rule or random expression gets here. It keeps a repeated
+           * number from renaming the readers of the next result.
+           */
+          /* LCOV_EXCL_START*/
           if((int8_t)getval(y->a) == d) {
             break;
           }
+          /* LCOV_EXCL_STOP*/
         }
         if(is_op_and_math(type)) {
           if((int8_t)getval(y->b) == d) {
