@@ -3603,3 +3603,8 @@ run: 0 ~
 rule: if (1 == 1)
 validate: 0 ~
 run: 0 ~
+
+# A group that is not closed and has only whitespace behind it
+rule: if 1 == 1 then $a = (  
+validate: 0 ~
+run: 0 ~

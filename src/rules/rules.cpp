@@ -476,7 +476,8 @@ static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
       i++;
     }
   }
-  if(layers == 0 || i >= len) {
+  /* The caller starts at a '(', so there is at least one layer */
+  if(i >= len) {
     return 0;
   }
   c = getval(text[i]);
