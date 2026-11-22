@@ -2573,8 +2573,15 @@ static int32_t vm_heap_push(struct rules_t *obj, uint8_t type, char **text, uint
       if(forced == 0) {
         for(i=4;i<ret;i+=rule_max_var_bytes()) {
           if(gettype(obj->heap->buffer[i]) == VNULL) {
+            /*
+             * A literal NULL (start 1) reuses a slot of group 1 and a
+             * temporary (start 0) a slot of group 0. Only literals are pushed
+             * without being forced, so no test or rule gets to the second one.
+             */
             if((start == 1 && get_group(obj->heap->buffer[i]) > 0) ||
-               (start == 0 && get_group(obj->heap->buffer[i])) == 0) {
+               /* LCOV_EXCL_START*/
+               (start == 0 && get_group(obj->heap->buffer[i]) == 0)) {
+               /* LCOV_EXCL_STOP*/
               return i;
             }
           }
