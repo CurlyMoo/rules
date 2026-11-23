@@ -6380,9 +6380,6 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   }
 
   STEP_RET: {
-    if(stack_overflow == 1) {
-      goto BEGIN;
-    }
     if(rule_options.done_cb != NULL) {
       rule_options.done_cb(obj);
     }
