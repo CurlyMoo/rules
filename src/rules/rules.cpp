@@ -4648,46 +4648,16 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
 
         if(type == TOPERATOR) {
+          /*
+           * The callers already look ahead for an operator and then set
+           * `go` to TOPERATOR themselves. Kept as safe-guard.
+           * Note that `type` can never be RPAREN here: it is either the
+           * TOPERATOR found at `pos+1` or the value token at `pos`.
+           */
+          /* LCOV_EXCL_START*/
           go = TOPERATOR;
           ret = TNUMBER1;
-        } else if(type == RPAREN) {
-          if(in_child == -1) {
-            /* LCOV_EXCL_START*/
-            logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
-            return -1;
-            /* LCOV_EXCL_STOP*/
-          }
-          if(lexer_peek(text, in_child, &type, &start, &len) < 0) {
-            /* LCOV_EXCL_START*/
-            logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
-            return -1;
-            /* LCOV_EXCL_STOP*/
-          }
-
-          if(ret == TNUMBER || ret == TOPERATOR || ret == TSTRING) {
-            if(type == TFUNCTION || (type == TEVENT && in_child > 0)) {
-              if(ret == TSTRING) {
-                bc_parent(obj, OP_PUSH, val, 0, 1);
-              } else {
-                bc_parent(obj, OP_PUSH, val, 0, 0);
-              }
-            }
-          }
-
-          /*
-           * Don't go back to `in_child` if we are
-           * inside a simple hook set: if (3 == 3) then
-           *                              ^      ^
-           * instead of: $a = max(3, 3)
-           * where we can return to TFUNCTION
-           */
-          if(type == LPAREN) {
-            go = RPAREN;
-            ret = LPAREN;
-          } else {
-            ret = go;
-            go = type;
-          }
+          /* LCOV_EXCL_STOP*/
         } else {
           go = ret;
           ret = TNUMBER;
