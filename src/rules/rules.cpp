@@ -6028,21 +6028,14 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
         setval(upd->value[2], ((uint32_t)x) & 0xFF);
       } break;
       case VCHAR: {
-        int16_t offset = vm_val_pos(-1);
-        offset = getval(stack->nrbytes)-offset;
+        /*
+         * rules_type only returns VCHAR for a VPTR at a valid position of the stack
+         */
+        int16_t offset = getval(stack->nrbytes)-vm_val_pos(-1);
+        struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
 
-        if(offset >= 4) {
-          if(getval(stack->buffer[offset]) == VPTR) {
-            struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
-
-            struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
-            vm_heap_setptr(upd, getval(node->value));
-          } else {
-            return -1;
-          }
-        } else {
-          return -1;
-        }
+        struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
+        vm_heap_setptr(upd, getval(node->value));
       } break;
       case VFLOAT: {
         float f = rules_tofloat(-1);
@@ -6288,20 +6281,14 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
             setval(upd->value[2], ((uint32_t)x) & 0xFF);
           } break;
           case VCHAR: {
-            int16_t offset = vm_val_pos(-1);
-            offset = getval(stack->nrbytes)-offset;
+            /*
+             * rules_type only returns VCHAR for a VPTR at a valid position of the stack
+             */
+            int16_t offset = getval(stack->nrbytes)-vm_val_pos(-1);
+            struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
 
-            if(offset >= 4) {
-              if(getval(stack->buffer[offset]) == VPTR) {
-                struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
-                struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
-                vm_heap_setptr(upd, getval(node->value));
-              } else {
-                return -1;
-              }
-            } else {
-              return -1;
-            }
+            struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
+            vm_heap_setptr(upd, getval(node->value));
           } break;
           case VFLOAT: {
             float f = rules_tofloat(-1);
