@@ -654,7 +654,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
 #endif
     }
 
-#if !defined(ESP8266) && defined(DEBUG)
+#if !defined(ESP8266) && (defined(DEBUG) || defined(COVERALLS))
     /* Zero disables byte accounting for boundary tests with transient allocations. */
     /*LCOV_EXCL_START*/
     if(unittest.validate[rules[nrrules-1]->nr-1].bytes != 0 && (uint16_t)(rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused()) != unittest.validate[rules[nrrules-1]->nr-1].bytes) {
@@ -685,7 +685,7 @@ void run_test(int *i, unsigned char *mempool, uint16_t size) {
       printf("bytecode is %d bytes\n", rules[nrrules-1]->bc.nrbytes + rules[nrrules-1]->heap->nrbytes);
 #endif
 
-#if !defined(ESP8266) && defined(DEBUG)
+#if !defined(ESP8266) && (defined(DEBUG) || defined(COVERALLS))
       /*LCOV_EXCL_START*/
       if(unittest.validate[rules[nrrules-1]->nr-1].bytes != 0 && (uint16_t)(rules[nrrules-1]->bc.nrbytes + (rules[nrrules-1]->heap->nrbytes) + rules_memused()) != unittest.validate[rules[nrrules-1]->nr-1].bytes) {
         printf("Expected: %d\n", unittest.validate[rules[nrrules-1]->nr-1].bytes);
