@@ -1490,6 +1490,13 @@ static int test_api_edges(void) {
   rule_options.vm_value_get = vm_value_get;
   rule_options.event_cb = event_cb;
 
+  /* strnicmp refuses a missing string and compares nothing for a length of 0 */
+  if(strnicmp(NULL, "a", 1) != -1 || strnicmp("a", NULL, 1) != -1 ||
+     strnicmp("a", "b", 0) != 0 || strnicmp("abc", "ABD", 2) != 0 ||
+     strnicmp("abc", "ABD", 3) >= 0 || strnicmp("a", "A", 5) != 0) {
+    return __LINE__;
+  }
+
   char source[] = "on foo then $probe = 1; end";
   struct pbuf input;
   memset(&input, 0, sizeof(input));
