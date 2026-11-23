@@ -1496,11 +1496,17 @@ static int test_api_edges(void) {
   input.payload = source;
   input.tot_len = strlen(source);
 
-  /* No pool is large enough */
+  /*
+   * No pool is large enough. The rule must lie outside of the pool, a rule
+   * that lies in a pool makes that pool being skipped for another reason.
+   */
+  static char outside[] = "on foo then $probe = 1; end";
+  input.payload = outside;
   if(rule_initialize(&input, &test_rules, &test_nrrules, &small, NULL) != -1) {
     return __LINE__;
   }
   free_test_rules(&test_rules, &test_nrrules);
+  input.payload = source;
 
   /* Input that holds no rule */
   input.tot_len = 0;
@@ -1516,6 +1522,7 @@ static int test_api_edges(void) {
 
   /* The first pool is too small, the second one is used */
   small.next = &mem;
+  input.payload = outside;
   if(rule_initialize(&input, &test_rules, &test_nrrules, &small, NULL) != 0) {
     return __LINE__;
   }
