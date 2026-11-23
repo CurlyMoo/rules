@@ -6885,8 +6885,25 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       }
       stack_capacity = (end > off) ? (uint16_t)MIN(end - off, 0xFFFFU) : 0;
       stack_overflow = 0;
-      if(max_varstack_size > stack_capacity) {
-        max_varstack_size = stack_capacity;
+      if(stack_capacity < max_varstack_size + 2*rule_max_var_bytes()) {
+        /*
+         * The pool holds the rule but leaves less room than the stack needs
+         * at least: the header and the two values that the assignment of a
+         * variable pushes.
+         */
+        logprintf_P(F("FATAL #%d: ruleset too large, out of memory"), __LINE__);
+        mempool_code->len = mempool_code_checkpoint;
+        mempool_rule->len = mempool_rule_checkpoint;
+        if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+          /* LCOV_EXCL_START*/
+          OUT_OF_MEMORY
+          /* LCOV_EXCL_STOP*/
+        }
+        (*nrrules)--;
+#if defined(DEBUG) || defined(COVERALLS)
+        memused = 0;
+#endif
+        return -1;
       }
     }
     setval(stack->bufsize, max_varstack_size);

@@ -1508,6 +1508,41 @@ static int test_api_edges(void) {
   free_test_rules(&test_rules, &test_nrrules);
   input.payload = source;
 
+  /*
+   * The stack lives in what is left of the pool behind the rule. A pool that
+   * only just holds the rule leaves less room than the stack needs at least,
+   * so the stack gets what is left. Which size of the pool that is differs
+   * per platform, so try them all.
+   */
+  {
+    uint16_t sz = 0, refused = 0, accepted = 0;
+    for(sz=1;sz<MEMPOOL_SIZE;sz++) {
+      memset(pool, 0, sizeof(pool));
+      memcpy(outside, "on foo then $probe = 1; end", 28);
+      memset(&mem, 0, sizeof(mem));
+      mem.payload = pool;
+      mem.tot_len = sz;
+      input.payload = outside;
+      input.tot_len = strlen(outside);
+      if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) == 0) {
+        accepted++;
+      } else {
+        refused++;
+      }
+      free_test_rules(&test_rules, &test_nrrules);
+    }
+    if(refused == 0 || accepted == 0) {
+      return __LINE__;
+    }
+    memset(&mem, 0, sizeof(mem));
+    mem.payload = pool;
+    mem.tot_len = sizeof(pool);
+    memset(pool, 0, sizeof(pool));
+    memcpy(outside, "on foo then $probe = 1; end", 28);
+    input.payload = source;
+    input.tot_len = strlen(source);
+  }
+
   /* Input that holds no rule */
   input.tot_len = 0;
   if(rule_initialize(&input, &test_rules, &test_nrrules, &mem, NULL) != 1) {
