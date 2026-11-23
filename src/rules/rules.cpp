@@ -4563,7 +4563,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             return -1;
           } break;
           /* LCOV_EXCL_STOP*/
-        }
+        } /* LCOV_EXCL_LINE*/
         if(lexer_peek(text, pos+1, &type, &start, &len) <= 0) {
           /* LCOV_EXCL_START*/
           logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
