@@ -4978,10 +4978,6 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             go = RPAREN;
             ret = TFUNCTION;
           } break;
-          case TSEMICOLON: {
-            go = TVAR;
-            ret = TFUNCTION;
-          } break;
           case LPAREN: {
             go = LPAREN;
             ret = TFUNCTION;
