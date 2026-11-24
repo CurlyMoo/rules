@@ -2671,6 +2671,27 @@ rule: if 1 == 1 then $x = 2; $y = 3; $z = 4; $a = $z % ($y) % ($x) ^ coalesce(1,
 validate: 240 [1]$x = 2[1]$y = 3[1]$z = 4[1]$a = 1
 run: 240 [1]$x = 2[1]$y = 3[1]$z = 4[1]$a = 1
 
+# A variable between the parentheses right behind an `if` or `elseif` is tested
+rule: if 1 == 1 then if($a) then $a = 2; end end
+validate: 119 [1]$a = 2
+run: 119 [1]$a = 2
+
+rule: if 1 == 1 then $a = 0; if($a) then $a = 5; end end
+validate: 127 [1]$a = 5
+run: 127 [1]$a = 0
+
+rule: if 1 == 1 then $a = 0; if($a) then $a = 5; elseif($a) then $a = 6; else $a = 7; end end
+validate: 163 [1]$a = 7
+run: 163 [1]$a = 7
+
+rule: if 1 == 1 then $a = 0; if(($a)) then $a = 5; else $a = 7; end end
+validate: 139 [1]$a = 7
+run: 139 [1]$a = 7
+
+rule: if 1 == 1 then $a = 0; if(@c) then $a = 5; else $a = 7; end end
+validate: 158 [1]$a = 7
+run: 158 [1]$a = 7
+
 fail: 1
 
 rule:  

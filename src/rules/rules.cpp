@@ -4430,7 +4430,26 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                * if max(0) then ...
                */
               case TFUNCTION:
+              case TSTRING:
+              case RPAREN:
               case TNUMBER: {
+                /*
+                 * The condition between parentheses right behind the `if`, as
+                 * "if($a) then", has no comparison when the last operation only
+                 * reads a variable. Other conditions already set the result.
+                 */
+                if(ret == RPAREN) {
+                  /*
+                   * The position is on the `if` or `elseif` that the group
+                   * belongs to
+                   */
+                  uint16_t last = getval(obj->bc.nrbytes);
+                  struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[bc_before(last)];
+                  if((type == TIF || type == TELSEIF) && gettype(node->type) == OP_GETVAL) {
+                    bc_parent(obj, OP_TEST, val, 0, 0);
+                  }
+                  break;
+                }
                 /*
                  * Make sure we are inside IF and TELSEIF
                  */
