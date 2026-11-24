@@ -1538,7 +1538,14 @@ static int8_t rule_prepare(char **text,
           call_mask &= ~(1UL << nrhooks);
         }
       }
-      if((l_func_pos == pos) ||
+      /* The '(' of a call: only whitespace is allowed between the name and the parenthesis */
+      uint16_t fpos = l_func_pos;
+      if(fpos > 0) {
+        while(fpos < pos && isspace(getval((*text)[fpos]))) {
+          fpos++;
+        }
+      }
+      if((l_func_pos > 0 && fpos == pos) ||
          (pos+2 < *len && getval((*text)[pos+2]) != ')' &&
           lexer_const_group((*text), *len, pos) == 0)) {
         nrtokens++;
