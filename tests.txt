@@ -2728,6 +2728,39 @@ rule: if 3 == 3 then $a = max (($a)) * 2; end
 validate: 123 [1]$a = 2
 run: 123 [1]$a = 2
 
+# An event as argument of a function is no condition on its own, but the function is
+rule: if max(foo($a)) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if max(foo()) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if max(1, foo($a)) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if max(foo($a), 1) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if round(foo($a)) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if max(foo(1)) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if max(max(foo($a))) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 2 then $a = 1; elseif max(foo($a)) then $a = 5; end
+validate: 0 ~
+run: 0 ~
+
 fail: 1
 
 rule:  

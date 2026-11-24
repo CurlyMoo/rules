@@ -1832,7 +1832,14 @@ static int8_t rule_prepare(char **text,
         tpos += len1;
         pos += len1;
       } else if(rule_options.is_event_cb != NULL && (len1 = rule_options.is_event_cb(cpy, b)) > -1) {
-        do_test = 0;
+        /*
+         * Like an operator: the event as argument of a function in front of
+         * which no operator was seen, "if max(foo($a)) then", leaves the
+         * test of the result of that function.
+         */
+        if(nrhooks < 0 || nrhooks >= 32 || (call_mask & ((1UL << nrhooks) - 1)) == 0) {
+          do_test = 0;
+        }
         nrtokens++;
         /*
          * The first characters that are not whitespace behind the name: "sub( )"
