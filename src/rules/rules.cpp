@@ -3988,6 +3988,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TNUMBER3:
           case TSTRING:
           case TVAR:
+          case TEVENT:
           case RPAREN:
           case VPTR:
           case VCHAR:
@@ -4004,6 +4005,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TNUMBER3:
           case TSTRING:
           case TVAR:
+          case TEVENT:
           case TFUNCTION:
           case LPAREN:
           case VPTR:
@@ -4015,7 +4017,8 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           } break;
           default: break;
         }
-        if(operand_end == 1 && operand_start == 1) {
+        /* An event that is followed by a parenthesis is a call, not a value */
+        if(operand_end == 1 && operand_start == 1 && !(prev == TEVENT && type == LPAREN)) {
           logprintf_P(F("ERROR: Missing operator or ';' before token %d"), pos);
           return -1;
         }
@@ -4258,10 +4261,17 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               ret = TEVENT;
               pos += 2;
             } break;
+            /*
+             * Everything else behind the name of an event is refused before,
+             * by the check of the arguments of an event and the check for two
+             * values that follow each other.
+             */
+            /* LCOV_EXCL_START*/
             default: {
               logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
               return -1;
             } break;
+            /* LCOV_EXCL_STOP*/
           }
         } else {
           if(lexer_peek(text, pos, &type, &start, &len) < 0) {
