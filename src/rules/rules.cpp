@@ -1827,10 +1827,26 @@ static int8_t rule_prepare(char **text,
       } else if(rule_options.is_event_cb != NULL && (len1 = rule_options.is_event_cb(cpy, b)) > -1) {
         do_test = 0;
         nrtokens++;
+        /*
+         * The first characters that are not whitespace behind the name: "sub( )"
+         * has no arguments either.
+         */
         char start = 0, end = 0;
-        if(pos+b+1 < *len) {
-          start = getval((*text)[(pos)+b]);
-          end = getval((*text)[(pos)+b+1]);
+        {
+          uint16_t k = pos+b;
+          while(k < *len && isspace(getval((*text)[k]))) {
+            k++;
+          }
+          if(k < *len) {
+            start = getval((*text)[k]);
+            k++;
+            while(k < *len && isspace(getval((*text)[k]))) {
+              k++;
+            }
+            if(k < *len) {
+              end = getval((*text)[k]);
+            }
+          }
         }
 
         if(pos < *len) {
