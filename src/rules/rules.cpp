@@ -980,6 +980,11 @@ static int8_t rule_prepare(char **text,
    * the last '(' is not the one that belongs to it in "max(1, (3))" and "((3) + 1)".
    */
   uint32_t paren_mask = 0;
+  /*
+   * Which of the open blocks has an `else`: an `elseif` or a second `else`
+   * is not allowed behind it
+   */
+  uint32_t else_seen = 0;
   uint8_t ctx = 0, do_clear = 1;
   /*
    * The operators on the top level of the condition of an `if`: 0 is none, 1 only
@@ -1358,6 +1363,9 @@ static int8_t rule_prepare(char **text,
       ctx = TIF;
       pos += 2;
       nrblocks++;
+      if(nrblocks < 32) {
+        else_seen &= ~(1U << nrblocks);
+      }
       nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out);
       outer_left = 0;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
@@ -1369,6 +1377,10 @@ static int8_t rule_prepare(char **text,
                 tolower(getval((*text)[pos+5])) == 'f'
               ) && lexer_keyword_end((*text), *len, pos+6)
             ) {
+      if(nrblocks < 32 && (else_seen & (1U << nrblocks)) != 0) {
+        logprintf_P(F("ERROR: 'elseif' is not allowed behind an 'else'"));
+        return -1;
+      }
       *bcsize += sizeof(struct vm_top_t);
       *bcsize += sizeof(struct vm_top_t);
 
@@ -1435,6 +1447,13 @@ static int8_t rule_prepare(char **text,
                 tolower(getval((*text)[pos+3])) == 'e'
               ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
+      if(nrblocks < 32) {
+        if((else_seen & (1U << nrblocks)) != 0) {
+          logprintf_P(F("ERROR: only one 'else' is allowed in an 'if'"));
+          return -1;
+        }
+        else_seen |= (1U << nrblocks);
+      }
       nrtokens++;
       *bcsize += sizeof(struct vm_top_t);
 #ifdef DEBUG

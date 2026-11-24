@@ -2692,6 +2692,15 @@ rule: if 1 == 1 then $a = 0; if(@c) then $a = 5; else $a = 7; end end
 validate: 158 [1]$a = 7
 run: 158 [1]$a = 7
 
+# An `else` or `elseif` belongs to the nearest open `if`
+rule: if 1 == 1 then $a = 1; else if 2 == 2 then $a = 2; else $a = 3; end end
+validate: 135 [1]$a = 3
+run: 135 [1]$a = 1
+
+rule: if 1 == 1 then if 2 == 2 then $a = 4; else $a = 2; end elseif 3 == 3 then $a = 3; else $a = 5; end
+validate: 159 [1]$a = 5
+run: 159 [1]$a = 4
+
 fail: 1
 
 rule:  
@@ -3654,5 +3663,22 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 1 == 1 then $a = foo#bar $b; end
+validate: 0 ~
+run: 0 ~
+
+# Nothing is allowed behind an `else` of the same `if` but its `end`
+rule: if 1 == 1 then $a = 1; else elseif 2 == 2 then $a = 2; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = 1; else $a = 2; elseif 2 == 2 then $a = 3; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = 1; else $a = 2; else $a = 3; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if 2 == 2 then $a = 1; else $a = 2; else $a = 3; end end
 validate: 0 ~
 run: 0 ~
