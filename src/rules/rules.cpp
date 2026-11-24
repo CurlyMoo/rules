@@ -4380,12 +4380,25 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             case TSTRING:
             case TVAR:
             case TFUNCTION:
-            case LPAREN:
             case VPTR:
             case VCHAR:
             case VINTEGER:
             case VFLOAT:
             case VNULL: {
+            } break;
+            case LPAREN: {
+              /*
+               * A call of an event has no value: "if(foo($a)) then". Without
+               * the parentheses, or with a space in front of them, the
+               * parentheses are not written and the check above refuses it.
+               */
+              uint16_t k = pos+1;
+              uint8_t inner = 0;
+              while(lexer_peek(text, ++k, &inner, &nstart, &nlen) >= 0 && inner == LPAREN);
+              if(inner == TEVENT) {
+                logprintf_P(F("ERROR: Expected a condition after 'if'"));
+                return -1;
+              }
             } break;
             default: {
               logprintf_P(F("ERROR: Expected a condition after 'if'"));

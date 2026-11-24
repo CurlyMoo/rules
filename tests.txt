@@ -3691,3 +3691,16 @@ run: 0 ~
 rule: if 1 == 1 then if 2 == 2 then $a = 1; else $a = 2; else $a = 3; end end
 validate: 0 ~
 run: 0 ~
+
+# The call of an event is no condition, with or without space behind the `if`
+rule: if 1 == 1 then if(foo($a)) then $a = 5; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if((foo($a))) then $a = 5; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = 1; elseif(foo($a)) then $a = 5; end
+validate: 0 ~
+run: 0 ~
