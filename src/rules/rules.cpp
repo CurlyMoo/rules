@@ -229,6 +229,13 @@ static struct rule_stack_t *stack = NULL;
  */
 static uint16_t stack_capacity = 0xFFFF;
 static uint8_t stack_overflow = 0;
+/*
+ * The lexer predicts the size of the bytecode and the buffer has that size.
+ * An opcode that does not fit is not written, bc_overflow is set and the rule
+ * is refused. A debug or coverage build stops at the assert instead, so the
+ * tests and the fuzzer see a wrong prediction.
+ */
+static uint8_t bc_overflow = 0;
 static struct rule_timer_t timestamp;
 
 static uint8_t group = 1;
@@ -2415,7 +2422,21 @@ static uint16_t bc_parent(struct rules_t *obj, uint8_t type, int16_t a, int16_t 
 
   size = ret+sizeof(struct vm_top_t);
 
-  assert(size <= getval(obj->bc.bufsize));
+  if(size > getval(obj->bc.bufsize)) {
+    /* LCOV_EXCL_START*/
+    logprintf_P(F("FATAL #%d: bytecode larger than predicted"), __LINE__);
+#if defined(DEBUG) || defined(COVERALLS)
+    assert(size <= getval(obj->bc.bufsize));
+#endif
+    bc_overflow = 1;
+    /*
+     * The callers use the position that is returned to change the opcode
+     * afterwards. Return a position that lies inside the buffer, the rule is
+     * refused when the parser is done with it.
+     */
+    return 0;
+    /* LCOV_EXCL_STOP*/
+  }
   struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[ret];
   setval(node->type, type);
   setval(node->a, a);
@@ -3917,6 +3938,7 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
 
 static int16_t rule_create(char **text, struct rules_t *obj) {
   lexer_peek_reset();
+  bc_overflow = 0;
   int32_t rewind = -1, in_child = -1;
   uint16_t start = 0, len = 0, pos = 0, ret = 0, val = 0;
   uint16_t loop = 1, paren[2] = { 0 };
@@ -4196,6 +4218,11 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   pos = 0;
 
   while(loop) {
+    if(bc_overflow == 1) {
+      /* LCOV_EXCL_START*/
+      return -1;
+      /* LCOV_EXCL_STOP*/
+    }
 #ifdef ESP8266
     ESP.wdtFeed();
 #endif
@@ -5487,6 +5514,12 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         if(type == TEOF) {
           bc_parent(obj, OP_RET, 0, 0, 0);
 
+          /* The last opcode may be the one that did not fit, the bytecode is not complete then */
+          if(bc_overflow == 1) {
+            /* LCOV_EXCL_START*/
+            return -1;
+            /* LCOV_EXCL_STOP*/
+          }
           if(bc_assign_slots(obj) < 0) {
             return -1;
           }
