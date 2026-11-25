@@ -1280,6 +1280,75 @@ static void test_stack_limit(const char *rule, uint16_t poolsize, int8_t expect_
   }
 }
 
+/*
+ * A rule with the text at the end of a pool of every size. The bytecode, the
+ * heap and the headers of the heap and the stack are written in front of that
+ * text before it is parsed. A rule that does not fit has to be refused, in
+ * stead of overwriting its own text or the end of the pool. The pool is exactly
+ * as large as its size, so a sanitizer sees a write behind it.
+ */
+static void free_test_rules(struct rules_t ***rules, uint8_t *nrrules);
+
+static void test_pool_scan(const char *rule, uint16_t maxsize, int valid) {
+  memset(&rule_options, 0, sizeof(struct rule_options_t));
+  rule_options.is_variable_cb = is_variable;
+  rule_options.is_event_cb = is_event;
+  rule_options.done_cb = rule_done_cb;
+  rule_options.vm_value_set = vm_value_set;
+  rule_options.vm_value_get = vm_value_get;
+  rule_options.event_cb = event_cb;
+
+  int len = strlen(rule);
+  uint16_t poolsize = 0, refused = 0, accepted = 0, ref_bc = 0, ref_heap = 0;
+  /* The largest pool comes first and is the reference of the rule that was created */
+  for(poolsize=maxsize;poolsize>=len+6;poolsize--) {
+    unsigned char *pool = (unsigned char *)MALLOC(poolsize);
+    if(pool == NULL) {
+      OUT_OF_MEMORY
+    }
+    memset(pool, 0, poolsize);
+    MMU_SEC_HEAP = &pool[poolsize-1];
+
+    struct pbuf mem, input;
+    memset(&mem, 0, sizeof(struct pbuf));
+    memset(&input, 0, sizeof(struct pbuf));
+    mem.payload = pool;
+    mem.len = 0;
+    mem.tot_len = poolsize;
+
+    uint16_t txtoffset = alignedbuffer(poolsize-len-5);
+    memcpy(&pool[txtoffset], rule, len);
+    input.payload = &pool[txtoffset];
+    input.len = txtoffset;
+    input.tot_len = len;
+
+    int ret = 0;
+    while((ret = rule_initialize(&input, &rules, &nrrules, &mem, NULL)) == 0) {
+      check_rule_bounds(rules[nrrules-1], &mem);
+      input.payload = &pool[getval(input.len)];
+    }
+    if(ret == 1) {
+      /* The rule is the same as the one of the largest pool, whatever the room left */
+      if(nrrules != 1 ||
+         (accepted > 0 && (getval(rules[0]->bc.nrbytes) != ref_bc || getval(rules[0]->heap->nrbytes) != ref_heap))) {
+        fprintf(stderr, "pool scan test failed: the rule of a pool of %d bytes is not the rule of the largest pool\n", poolsize);
+        exit(-1);
+      }
+      ref_bc = getval(rules[0]->bc.nrbytes);
+      ref_heap = getval(rules[0]->heap->nrbytes);
+      accepted++;
+    } else {
+      refused++;
+    }
+    free_test_rules(&rules, &nrrules);
+    FREE(pool);
+  }
+  if(refused == 0 || (valid == 1 && accepted == 0) || (valid == 0 && accepted > 0)) {
+    fprintf(stderr, "pool scan test failed: %d refused, %d accepted\n", refused, accepted);
+    exit(-1);
+  }
+}
+
 static int test_varstack_rollback_edge_case(void) {
   struct rules_t **test_rules = NULL;
   uint8_t test_nrrules = 0;
@@ -1715,6 +1784,11 @@ int main(void) {
     test_stack_limit(rule, 2000, 1, 2);
     /* Not enough room for the stack: the first rule fails with an error, nothing is written outside the pool */
     test_stack_limit(rule, 900, -1, 1);
+    /* Rules without and with variables, the text at the end of a pool of every size */
+    test_pool_scan("if max(1) ^ 1 ^ 1128.1 ^ min(1 + 2) then $a = 1; end", 400, 1);
+    test_pool_scan("if 1 == 1 then $a = 1; end", 400, 1);
+    /* A syntax error is refused in every pool, it does not read its own overwritten text */
+    test_pool_scan("if max(1) ^ 1 ^ 1128.1- ^ min(1 + 2) then end", 400, 0);
   }
 
   memset(mempool, 0, MEMPOOL_SIZE*2);

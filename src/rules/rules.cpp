@@ -6906,18 +6906,24 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   {
     {
       char *a = (char *)input->payload;
+      /*
+       * The bytecode and the heap, and the headers of the heap and the stack.
+       * The headers are written before the rule is parsed, so they may not
+       * overwrite the text of the rule or lie outside of the pool.
+       */
+      uint32_t need = (uint32_t)bcsize + heapsize + 2*sizeof(struct rule_stack_t);
       while(mempool) {
         char *b = (char *)mempool->payload;
         /*
          * Check if input is location inside this mempool
          */
         if(&a[0] >= &b[0] && &a[0] <= &b[mempool->tot_len]) {
-          if((mempool->len+bcsize+heapsize+varsize) >= input->len) {
+          if((mempool->len+need) >= input->len) {
             mempool = mempool->next;
             continue;
           }
         }
-        if((mempool->len+bcsize+heapsize+varsize) >= mempool->tot_len) {
+        if((mempool->len+need) >= mempool->tot_len) {
           mempool = mempool->next;
           continue;
         } else {
