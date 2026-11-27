@@ -2618,30 +2618,6 @@ run: 126 [1]$a = 2
 
 # A string with a ')' or a quote in the group around a condition.
 
-rule: if (concat('a)', 'b')) then $a = 1; end
-validate: 168 [1]$a = 1
-run: 168
-
-rule: if (concat("a)", 'b')) then $a = 1; end
-validate: 168 [1]$a = 1
-run: 168
-
-rule: if (concat('a\')', 'b')) then $a = 1; end
-validate: 169 [1]$a = 1
-run: 169
-
-rule: if (concat('(', 'b')) then $a = 1; end
-validate: 167 [1]$a = 1
-run: 167
-
-rule: if (concat('a)', 'b') ) then $a = 1; end
-validate: 168 [1]$a = 1
-run: 168
-
-rule: if ((concat('a)', 'b'))) then $a = 1; end
-validate: 168 [1]$a = 1
-run: 168
-
 # A rule that ends in the middle of a string, a group or a header, and escaped quotes
 # in the group around a string.
 
@@ -3780,3 +3756,67 @@ run: 0 ~
 rule: if 1 == 1 then $a = 1; elseif(foo($a)) then $a = 5; end
 validate: 0 ~
 run: 0 ~
+
+# A string is no condition. The group around it, with a ')' or a quote in the string,
+# has to be read to its end before the rule is refused.
+rule: if (concat('a)', 'b')) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if (concat("a)", 'b')) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if (concat('a\')', 'b')) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if (concat('(', 'b')) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if (concat('a)', 'b') ) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if ((concat('a)', 'b'))) then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+# A string as the whole condition, as a value, as a variable and as the result of a function
+rule: if 'a' then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if "a" then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if ("a") then $a = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if "a" then $a = 1; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if("a") then $a = 1; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 2 then $a = 1; elseif "a" then $a = 2; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $s = 'a'; if $s then $a = 1; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $s = ''; if $s then $a = 1; else $a = 2; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if concat('a', 'b') then $a = 1; end end
+validate: 0 ~
+run: 0 ~
+

@@ -4553,6 +4553,14 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                   }
                 }
                 if(a == TIF || a == TELSEIF) {
+                  /*
+                   * A string is no number and has no outcome of its own, use a
+                   * function that gives a number or a comparison.
+                   */
+                  if(ret == TSTRING) {
+                    logprintf_P(F("ERROR: A string is no condition (%d)"), __LINE__);
+                    return -1;
+                  }
                   bc_parent(obj, OP_TEST, val, 0, 0);
                 }
               } break;
@@ -6064,6 +6072,14 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       t = (x > 0);
     } else if(x_type == VNULL) {
       t = 0;
+    } else if(x_type == VCHAR || x_type == VPTR) {
+      /*
+       * Only a variable or the result of a function can be a string here, as
+       * a pointer to the string. A string is no condition, the result of the
+       * test before would stay.
+       */
+      logprintf_P(F("ERROR: A string is no condition (%d)"), __LINE__);
+      return -1;
     }
 
 #ifdef DEBUG
