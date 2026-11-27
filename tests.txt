@@ -2761,6 +2761,31 @@ rule: if 1 == 2 then $a = 1; elseif max(foo($a)) then $a = 5; end
 validate: 0 ~
 run: 0 ~
 
+# "if(" in a rule is the same as "if (": an operation in the group is a condition
+rule: if 1 == 1 then $z = 1; if($z + 1) then $a = 1; else $a = 2; end end
+validate: 154 [1]$z = 1[1]$a = 2
+run: 154 [1]$z = 1[1]$a = 1
+
+rule: if 1 == 1 then $z = 0; if($z + 0) then $a = 1; else $a = 2; end end
+validate: 158 [1]$z = 0[1]$a = 2
+run: 158 [1]$z = 0[1]$a = 2
+
+rule: if 1 == 1 then $z = -1; if($z + 0) then $a = 1; else $a = 2; end end
+validate: 162 [1]$z = -1[1]$a = 2
+run: 162 [1]$z = -1[1]$a = 2
+
+rule: if 1 == 1 then $z = 1; if(max($z, 1) + 1) then $a = 1; else $a = 2; end end
+validate: 166 [1]$z = 1[1]$a = 2
+run: 166 [1]$z = 1[1]$a = 1
+
+rule: if 1 == 1 then $z = 1; if(($z + 1)) then $a = 1; else $a = 2; end end
+validate: 154 [1]$z = 1[1]$a = 2
+run: 154 [1]$z = 1[1]$a = 1
+
+rule: if 1 == 1 then $z = 1; if(1 + $z) then $a = 1; else $a = 2; end end
+validate: 154 [1]$z = 1[1]$a = 2
+run: 154 [1]$z = 1[1]$a = 1
+
 fail: 1
 
 rule:  

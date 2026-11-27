@@ -572,11 +572,14 @@ static uint16_t lexer_group_end(char *text, uint16_t len, uint16_t start) {
   return 0;
 }
 
-static uint16_t lexer_outer_group(char *text, uint16_t len, uint16_t pos, int32_t *inner_close, int32_t *outer_close) {
+static uint16_t lexer_outer_group(char *text, uint16_t len, uint16_t pos, int32_t *inner_close, int32_t *outer_close, uint8_t start_of_rule) {
   uint16_t nr = 0, end = 0;
 
-  /* "if(" is a call and not an if, that stays an error */
-  if(pos >= len || !isspace(getval(text[pos]))) {
+  /*
+   * "if(" at the start of a rule is a call and not an if, that stays an error.
+   * Further on in a rule it is the same as "if (".
+   */
+  if(pos >= len || (start_of_rule == 1 && !isspace(getval(text[pos])))) {
     return 0;
   }
   lexer_parse_skip_characters(text, len, &pos);
@@ -1373,7 +1376,7 @@ static int8_t rule_prepare(char **text,
       if(nrblocks < 32) {
         else_seen &= ~(1U << nrblocks);
       }
-      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out);
+      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out, (nrtokens == 1) ? 1 : 0);
       outer_left = 0;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
               pos+5 < *len &&
@@ -1404,7 +1407,7 @@ static int8_t rule_prepare(char **text,
       cond_active = 1;
 
       pos+=6;
-      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out);
+      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out, 0);
       outer_left = 0;
     } else if(tolower(current) == 'o' && tolower(next) == 'n' && lexer_keyword_end((*text), *len, pos+2)) {
       if(nrtokens > 0) {
