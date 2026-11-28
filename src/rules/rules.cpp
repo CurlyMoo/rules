@@ -4432,9 +4432,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             } break;
             case LPAREN: {
               /*
-               * A call of an event has no value: "if(foo($a)) then". Without
-               * the parentheses, or with a space in front of them, the
-               * parentheses are not written and the check above refuses it.
+               * A call of an event has no value. The parentheses around the whole
+               * condition are not written, so the call is the next token and
+               * the check above refuses it. Parentheses that stay hold a
+               * part of the condition: "if (foo($a) + 1) == 2 then".
                */
               uint16_t k = pos+1;
               uint8_t inner = 0;
@@ -4523,25 +4524,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                */
               case TFUNCTION:
               case TSTRING:
-              case RPAREN:
               case TNUMBER: {
-                /*
-                 * The condition between parentheses right behind the `if`, as
-                 * "if($a) then", has no comparison when the last operation only
-                 * reads a variable. Other conditions already set the result.
-                 */
-                if(ret == RPAREN) {
-                  /*
-                   * The position is on the `if` or `elseif` that the group
-                   * belongs to
-                   */
-                  uint16_t last = getval(obj->bc.nrbytes);
-                  struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[bc_before(last)];
-                  if((type == TIF || type == TELSEIF) && gettype(node->type) == OP_GETVAL) {
-                    bc_parent(obj, OP_TEST, val, 0, 0);
-                  }
-                  break;
-                }
                 /*
                  * Make sure we are inside IF and TELSEIF
                  */
@@ -4710,23 +4693,16 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               ret = TFUNCTION;
               go = TIF;
             } else {
-              if(lexer_peek(text, pos+2, &type, &start, &len) <= 0) {
-                /* LCOV_EXCL_START*/
-                logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
-                return -1;
-                /* LCOV_EXCL_STOP*/
-              }
-
-              if(type == TTHEN) {
-                pos+=3;
-                ret = go;
-                go = type;
-              } else {
-                /* LCOV_EXCL_START*/
-                logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
-                return -1;
-                /* LCOV_EXCL_STOP*/
-              }
+              /*
+               * A condition that is one group is written without it, so the
+               * only value that can be a pointer behind an `if` is a call. It
+               * cannot be reached, a pointer to another opcode means that the
+               * bytecode is wrong.
+               */
+              /* LCOV_EXCL_START*/
+              logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
+              return -1;
+              /* LCOV_EXCL_STOP*/
             }
           } break;
           case TVAR: {

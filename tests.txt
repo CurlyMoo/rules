@@ -2762,6 +2762,15 @@ rule: if 1 == 1 then $z = 1; if(1 + $z) then $a = 1; else $a = 2; end end
 validate: 154 [1]$z = 1[1]$a = 2
 run: 154 [1]$z = 1[1]$a = 1
 
+# A variable in more groups behind the if is the same as the variable alone
+rule: if 1 == 1 then $a = 0; if((($a))) then $a = 5; else $a = 7; end end
+validate: 139 [1]$a = 7
+run: 139 [1]$a = 7
+
+rule: if 1 == 1 then $a = 1; if((($a))) then $a = 5; else $a = 7; end end
+validate: 135 [1]$a = 7
+run: 135 [1]$a = 5
+
 fail: 1
 
 rule:  
@@ -3817,6 +3826,23 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 1 == 1 then if concat('a', 'b') then $a = 1; end end
+validate: 0 ~
+run: 0 ~
+
+# A call of an event has no value. The parentheses stay when they only hold a part of the condition.
+rule: if 1 == 1 then if (foo($a) + 1) == 2 then $a = 5; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if ((foo($a) + 1)) == 2 then $a = 5; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if (foo($a)) + 1 == 2 then $a = 5; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 2 then $a = 1; elseif (foo($a) + 1) == 2 then $a = 5; end
 validate: 0 ~
 run: 0 ~
 
