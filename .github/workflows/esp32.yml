@@ -22,7 +22,7 @@ jobs:
           arduino-cli core install esp32:esp32
 
       - name: Generate tests
-        run: ./gen_tests.py tests.txt tests.h
+        run: python gen_tests.py tests.txt tests.h
 
       # Finally, we compile the sketch, using the FQBN that was set
       # in the build matrix.
