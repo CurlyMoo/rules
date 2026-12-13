@@ -64,12 +64,22 @@
 #define get_group(a) ((getval(a) & 0xE0) >> 5)
 #define set_group(a, b) (setval(a, gettype(a) | (b << 5)))
 
+/*
+ * The c operand of OP_PUSH and OP_SETVAL tells where the value is: in the heap,
+ * or a string in the variable stack. The location itself has no sign to tell it.
+ * OP_SETVAL with a value in the heap can also take the value on top of the stack.
+ */
+#define VM_VALUE_HEAP 0
+#define VM_VALUE_STRING 1
+
 typedef struct vm_top_t {
   uint8_t type;
   int8_t a;
   int8_t b;
   int8_t c;
 } __attribute__((aligned(4))) vm_top_t;
+
+static_assert(sizeof(vm_top_t) == 4, "A bytecode instruction must occupy 4 bytes");
 
 typedef struct vm_vchar_t {
   uint8_t type;
@@ -878,7 +888,7 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
   struct vm_vchar_t *value = (struct vm_vchar_t *)&varstack->buffer[a];
 
 #ifdef DEBUG
-  assert(a/sizeof(struct vm_vchar_t *)/2 <= 127);
+  assert(a/sizeof(struct vm_vchar_t *) <= UINT8_MAX);
 #endif
 
   i = varstack_find(text, start, len);
@@ -2822,10 +2832,14 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
       }
       struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[a];
       if(max == 0) {
-        if((int8_t)getval(node->a) > 0 &&
+        /*
+         * The number of a pushed string (c is VM_VALUE_STRING) is a position in the variable
+         * stack, and can be larger than 127.
+         */
+        if(((int8_t)getval(node->a) > 0 || (gettype(obj->bc.buffer[a]) == OP_PUSH && getval(node->c) == VM_VALUE_STRING)) &&
            gettype(obj->bc.buffer[a]) != OP_JMP &&
            gettype(obj->bc.buffer[a]) != OP_SETVAL) {
-          if(!(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(node->c) == 1)) {
+          if(!(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(node->c) == VM_VALUE_STRING)) {
             max = MAX(max, (int8_t)getval(node->a));
           } else {
             max = 1;
@@ -2835,12 +2849,12 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
       } else {
         if(gettype(obj->bc.buffer[a]) != OP_JMP &&
            gettype(obj->bc.buffer[a]) != OP_SETVAL &&
-           !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(node->c) == 1)
+           !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(node->c) == VM_VALUE_STRING)
           ) {
           max = MAX(max, (int8_t)getval(node->a));
         }
         if(((c = bc_before(a)) >= 0) &&
-           ((((int8_t)getval(node->a) < 0 && gettype(obj->bc.buffer[a]) != OP_PUSH)) ||
+           ((((int8_t)getval(node->a) < 0 && gettype(obj->bc.buffer[a]) != OP_PUSH && gettype(obj->bc.buffer[a]) != OP_SETVAL)) ||
            gettype(obj->bc.buffer[a]) == OP_JMP ||
            gettype(obj->bc.buffer[a]) == OP_TEST ||
            gettype(obj->bc.buffer[a]) == OP_RET)) {
@@ -2927,15 +2941,15 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
           if(is_op_and_math(gettype(y->type))) {
             busy = ((int8_t)getval(y->b) == n || (int8_t)getval(y->c) == n);
-          } else if(gettype(y->type) == OP_SETVAL) {
+          } else if(gettype(y->type) == OP_SETVAL && getval(y->c) == VM_VALUE_HEAP) {
             busy = ((int8_t)getval(y->b) == n);
-          } else if(gettype(y->type) == OP_PUSH && getval(y->c) == 0) {
+          } else if(gettype(y->type) == OP_PUSH && getval(y->c) == VM_VALUE_HEAP) {
             busy = ((int8_t)getval(y->a) == n);
           }
         }
         for(k=start;busy == 0 && k<a;k = bc_next(obj, k)) {
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
-          if(gettype(y->type) == OP_PUSH && getval(y->c) == 0 && (int8_t)getval(y->a) == n) {
+          if(gettype(y->type) == OP_PUSH && getval(y->c) == VM_VALUE_HEAP && (int8_t)getval(y->a) == n) {
             busy = 1;
             for(q=bc_next(obj, k);q != -1 && q<=a;q = bc_next(obj, q)) {
               if(gettype(obj->bc.buffer[q]) == OP_CALL) {
@@ -3005,11 +3019,11 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           if((int8_t)getval(y->c) == d) {
             setval(y->c, n);
           }
-        } else if(type == OP_SETVAL) {
+        } else if(type == OP_SETVAL && getval(y->c) == VM_VALUE_HEAP) {
           if((int8_t)getval(y->b) == d) {
             setval(y->b, n);
           }
-        } else if(type == OP_PUSH && getval(y->c) == 0) {
+        } else if(type == OP_PUSH && getval(y->c) == VM_VALUE_HEAP) {
           if((int8_t)getval(y->a) == d) {
             setval(y->a, n);
           }
@@ -3045,7 +3059,7 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
        */
       if(!is_op_and_math(gettype(obj->bc.buffer[a])) &&
          gettype(obj->bc.buffer[a]) != OP_GETVAL &&
-         (gettype(obj->bc.buffer[a]) == OP_PUSH && (d < 0 || getval(x->c) == 1))) {
+         (gettype(obj->bc.buffer[a]) == OP_PUSH && (d < 0 || getval(x->c) == VM_VALUE_STRING))) {
         continue;
       }
       if(a == end && gettype(obj->bc.buffer[a]) == OP_SETVAL) {
@@ -3115,7 +3129,7 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[c];
           if(gettype(obj->bc.buffer[c]) != OP_SETVAL &&
              gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-             !(gettype(obj->bc.buffer[c]) == OP_PUSH && getval(z->c) == 1)) {
+             !(gettype(obj->bc.buffer[c]) == OP_PUSH && getval(z->c) == VM_VALUE_STRING)) {
             if((int8_t)getval(z->a) == d) {
               changed = 1;
               setval(z->a, e);
@@ -3124,7 +3138,8 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           if(gettype(obj->bc.buffer[c]) != OP_GETVAL &&
              gettype(obj->bc.buffer[c]) != OP_CALL &&
              gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-             gettype(obj->bc.buffer[c]) != OP_PUSH) {
+             gettype(obj->bc.buffer[c]) != OP_PUSH &&
+             !(gettype(obj->bc.buffer[c]) == OP_SETVAL && getval(z->c) == VM_VALUE_STRING)) {
             if((int8_t)getval(z->b) == d) {
               changed = 1;
               setval(z->b, e);
@@ -3189,7 +3204,7 @@ static void bc_math_rename(struct rules_t *obj, int16_t limit, int8_t xA, int8_t
     struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[pos];
 
     if(gettype(z->type) == OP_PUSH) {
-      if(getval(z->c) == 0) {
+      if(getval(z->c) == VM_VALUE_HEAP) {
         if((int8_t)getval(z->a) == xA) {
           /*
            * An operation is followed by the push of its result, and a push can
@@ -4992,7 +5007,17 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
 
             uint16_t a = varstack_add(text, start+1, len, 1);
 
-            uint16_t b = bc_parent(obj, OP_SETVAL, a/sizeof(struct vm_vchar_t), val, 0);
+            /*
+             * A string is a value of the variable stack. Its number is positive
+             * just like a temporary result before the slots are assigned, so
+             * c tells them apart: VM_VALUE_STRING is a value of the variable stack.
+             */
+            uint8_t valtype = VM_VALUE_HEAP, prevtype = 0;
+            uint16_t prevstart = 0, prevlen = 0;
+            if(lexer_peek(text, pos-1, &prevtype, &prevstart, &prevlen) >= 0 && prevtype == TSTRING) {
+              valtype = VM_VALUE_STRING;
+            }
+            uint16_t b = bc_parent(obj, OP_SETVAL, a/sizeof(struct vm_vchar_t), val, valtype);
             int32_t c = bc_before(b);
             if(c >= 0 && gettype(obj->bc.buffer[c]) != OP_GETVAL) {
               mathcnt = 0;
@@ -5330,7 +5355,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             }
           } else {
             if(lexer_peek(text, pos, &type, &start, &len) >= 0 && type == TCOMMA) {
-              bc_parent(obj, OP_PUSH, val, 0, ret == TSTRING);
+              bc_parent(obj, OP_PUSH, val, 0, (ret == TSTRING) ? VM_VALUE_STRING : VM_VALUE_HEAP);
             }
             type = a;
             pos++;
@@ -5364,9 +5389,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             if(ret == TNUMBER || ret == TOPERATOR || ret == TSTRING) {
               if(type == TFUNCTION || (type == TEVENT && in_child > 0)) {
                 if(ret == TSTRING) {
-                  bc_parent(obj, OP_PUSH, val, 0, 1);
+                  bc_parent(obj, OP_PUSH, val, 0, VM_VALUE_STRING);
                 } else {
-                  bc_parent(obj, OP_PUSH, val, 0, 0);
+                  bc_parent(obj, OP_PUSH, val, 0, VM_VALUE_HEAP);
                 }
               }
             }
@@ -5434,13 +5459,13 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
 
               if(a == TFUNCTION || (a == TEVENT && in_child > 0)) {
                 if(ret == TSTRING) {
-                  bc_parent(obj, OP_PUSH, val, 0, 1);
+                  bc_parent(obj, OP_PUSH, val, 0, VM_VALUE_STRING);
                 } else {
-                  bc_parent(obj, OP_PUSH, val, 0, 0);
+                  bc_parent(obj, OP_PUSH, val, 0, VM_VALUE_HEAP);
                 }
               }
             } else if(ret == TOPERATOR) {
-              bc_parent(obj, OP_PUSH, val, 0, 0);
+              bc_parent(obj, OP_PUSH, val, 0, VM_VALUE_HEAP);
             }
 
             ret = LPAREN;
@@ -6082,17 +6107,12 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   STEP_GETVAL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
 
-    uint16_t b = (int8_t)getval(node->b)*sizeof(struct vm_vchar_t);
+    /* b is a position in the variable stack, and has no sign */
+    uint16_t b = (uint8_t)getval(node->b)*sizeof(struct vm_vchar_t);
     int16_t a = vm_val_pos(getval(node->a));
 
 #if RULES_VALIDATE_BYTECODE
-    if((int8_t)getval(node->b) < 0) {
-      /* LCOV_EXCL_START*/
-      logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
-      return -1;
-      /* LCOV_EXCL_STOP*/
-    }
-    if((int8_t)getval(node->a) >= 0) {
+    if((int8_t)getval(node->a) >= 0 || b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6201,20 +6221,23 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
 
 #if RULES_VALIDATE_BYTECODE
-    if((int8_t)getval(node->a) < 0) {
+    if(getval(node->c) > VM_VALUE_STRING ||
+       ((uint8_t)getval(node->a)+1)*sizeof(struct vm_vchar_t) > varstack->nrbytes ||
+       (getval(node->c) == VM_VALUE_HEAP && (int8_t)getval(node->b) > 0) ||
+       (getval(node->c) == VM_VALUE_STRING && getval(node->b) == 0)) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
       /* LCOV_EXCL_STOP*/
     }
-    // if((int8_t)getval(node->b) > 0) {
-      // logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
-      // return -1;
-    // }
 #endif
 
-    if((int8_t)getval(node->b) < 0) {
-      uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
+    /*
+     * c is VM_VALUE_STRING when b is a position in the variable stack. Otherwise b is a slot
+     * of the heap (< 0) or 0 for the value on top of the stack.
+     */
+    if(getval(node->c) == VM_VALUE_HEAP && (int8_t)getval(node->b) < 0) {
+      uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       int16_t b = vm_val_pos((int8_t)getval(node->b));
 
 #if RULES_VALIDATE_BYTECODE
@@ -6258,9 +6281,9 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
 
       vm_stack_clear();
-    } else if((int8_t)getval(node->b) > 0) {
-      uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
-      uint16_t b = (int8_t)(getval(node->b)-1)*sizeof(struct vm_vchar_t);
+    } else if(getval(node->c) == VM_VALUE_STRING) {
+      uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
+      uint16_t b = (uint8_t)(getval(node->b)-1)*sizeof(struct vm_vchar_t);
 
 #if RULES_VALIDATE_BYTECODE
       if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
@@ -6281,7 +6304,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
       vm_stack_clear();
     } else { // node->b == 0
-      uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
+      uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = ((int8_t)getval(node->b)+1)*rule_max_var_bytes();
 
       if(rules_gettop() >= 1) {
@@ -6310,7 +6333,20 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
   STEP_PUSH: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
-    if((int8_t)getval(node->a) < 0) {
+
+#if RULES_VALIDATE_BYTECODE
+    if(getval(node->c) > VM_VALUE_STRING ||
+       (getval(node->c) == VM_VALUE_HEAP && (int8_t)getval(node->a) >= 0) ||
+       (getval(node->c) == VM_VALUE_STRING && getval(node->a) == 0)) {
+      /* LCOV_EXCL_START*/
+      logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
+      return -1;
+      /* LCOV_EXCL_STOP*/
+    }
+#endif
+
+    /* c is VM_VALUE_STRING when a is a position in the variable stack, otherwise a slot of the heap */
+    if(getval(node->c) == VM_VALUE_HEAP) {
       int16_t a = vm_val_pos((int8_t)getval(node->a));
 
 #if RULES_VALIDATE_BYTECODE
@@ -6348,7 +6384,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   STEP_CALL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
     int16_t a = vm_val_pos((int8_t)getval(node->a));
-    uint16_t b = (int8_t)getval(node->b);
+    /* b is the index of a function or the position of an event in the variable stack */
+    uint16_t b = (uint8_t)getval(node->b);
     uint16_t c = (int8_t)getval(node->c);
 
 #if RULES_VALIDATE_BYTECODE
@@ -6358,13 +6395,14 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       return -1;
       /* LCOV_EXCL_STOP*/
     }
-    if((int8_t)getval(node->b) < 0) {
+    if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 1) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
       /* LCOV_EXCL_STOP*/
     }
-    if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 1) {
+    if((c == 0 && b >= nr_rule_functions) ||
+       (c == 1 && (b+1)*sizeof(struct vm_vchar_t) > varstack->nrbytes)) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6887,13 +6925,13 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
 /*LCOV_EXCL_STOP*/
 
   if(rule_prepare((char **)&input->payload, &bcsize, &heapsize, &varsize, &memsize, &newlen) == -1 ||
-    (varsize/sizeof(struct vm_vchar_t)) > INT8_MAX ||
-    ((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t)) > INT8_MAX) {
-    if(varsize/sizeof(struct vm_vchar_t) > INT8_MAX) {
-      logprintf_P(F("ERROR: maximum number of 127 variables reached"));
+    (varsize/sizeof(struct vm_vchar_t)) > UINT8_MAX ||
+    ((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t)) > UINT8_MAX) {
+    if(varsize/sizeof(struct vm_vchar_t) > UINT8_MAX) {
+      logprintf_P(F("ERROR: maximum number of 255 variables reached"));
     }
-    if((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t) > INT8_MAX) {
-      logprintf_P(F("ERROR: maximum number of 127 variables reached"));
+    if((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t) > UINT8_MAX) {
+      logprintf_P(F("ERROR: maximum number of 255 variables reached"));
     }
     if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
       /* LCOV_EXCL_START*/
@@ -7083,7 +7121,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     timestamp.second = micros();
 
     logprintf_P(F("rule #%d bytecode was created in %d microseconds"), getval(obj->nr), timestamp.second - timestamp.first);
-    logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/127"),
+    logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/255"),
       getval(obj->bc.nrbytes),
       getval(obj->bc.bufsize),
       getval(obj->heap->nrbytes),
@@ -7101,7 +7139,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       ((double)timestamp.second.tv_sec + 1.0e-9*timestamp.second.tv_nsec) -
       ((double)timestamp.first.tv_sec + 1.0e-9*timestamp.first.tv_nsec));
 
-    printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/127\n",
+    printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/255\n",
       getval(obj->bc.nrbytes),
       getval(obj->bc.bufsize),
       getval(obj->heap->nrbytes),
@@ -7161,7 +7199,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   timestamp.second = micros();
 
   logprintf_P(F("rule #%d was executed in %d microseconds"), getval(obj->nr), timestamp.second - timestamp.first);
-  logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/127"),
+  logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/255"),
     getval(obj->bc.nrbytes),
     getval(obj->bc.bufsize),
     getval(obj->heap->nrbytes),
@@ -7179,7 +7217,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     ((double)timestamp.second.tv_sec + 1.0e-9*timestamp.second.tv_nsec) -
     ((double)timestamp.first.tv_sec + 1.0e-9*timestamp.first.tv_nsec));
 
-  printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/127\n",
+  printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/255\n",
     getval(obj->bc.nrbytes),
     getval(obj->bc.bufsize),
     getval(obj->heap->nrbytes),

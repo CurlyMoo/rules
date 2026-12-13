@@ -756,13 +756,13 @@ The `OP_JMP` is the only opcode that allows us to jump to other (forward) locati
 - `OP_JMP`: Jumps to a specific forward location in the bytecode
   - 1 Location to jump to.
 - `OP_SETVAL`: Requests the storage of a heap value to a variable. After executing this opcode, the stack is cleared.
-  - 1 Location on the stack if (value < 0) | Location on the varstack (value > 0)[^1] / 2 Location on the heap
+  - 1 Location on the varstack (0 - 255) / 2 Location on the heap (value < 0) | Location on the stack (value 0) | Location on the varstack (value 1 - 255, only when 3 is 1)[^1] / 3 A 1 if 2 is a location on the varstack, otherwise 0
 - `OP_GETVAL`: Requests the retrieval of an variable value to a heap
-  - 1 Location on the heap / 2 Location on the stack
+  - 1 Location on the heap / 2 Location on the varstack (0 - 254)
 - `OP_PUSH`: Pushes heap values on the stack to be used as function parameters
-  - 1 Location on the heap which is pushed on top of the stack (value < 0) | Location on the varstack which is pushed on top of the stack (value > 0)[^1]
+  - 1 Location on the heap which is pushed on top of the stack (value < 0, 3 is 0) | Location on the varstack which is pushed on top of the stack (value 1 - 255, 3 is 1)[^1] / 3 A 1 if 1 is a location on the varstack, otherwise 0
 - `OP_CALL`: Calls an internal function or external event
-  - 1 Heap location to store the result / 2 Function index / 3 A 0 if this is an internal function, 1 if this is an external event
+  - 1 Heap location to store the result / 2 Function index (0 - 255), or the location of the name of the event on the varstack (0 - 254) / 3 A 0 if this is an internal function, 1 if this is an external event
 - `OP_CLEAR`: Fully clears the stack. When a function or event call doesn't result in setting a variable, this additional opcode is called to still clear the stack.
 - `OP_RET`: Defines the end of the bytecode
 
