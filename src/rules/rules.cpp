@@ -71,6 +71,11 @@ typedef struct vm_top_t {
   int8_t c;
 } __attribute__((aligned(4))) vm_top_t;
 
+// Preserve the original compact VM format. High named-variable indices in
+// unambiguous operands are interpreted as unsigned. For OP_SETVAL, c == 2
+// distinguishes a high unsigned source index from a negative heap reference.
+static_assert(sizeof(vm_top_t) == 4, "Rules bytecode instruction must occupy 4 bytes");
+
 typedef struct vm_vchar_t {
   uint8_t type;
   uint8_t fixed;
@@ -878,7 +883,7 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
   struct vm_vchar_t *value = (struct vm_vchar_t *)&varstack->buffer[a];
 
 #ifdef DEBUG
-  assert(a/sizeof(struct vm_vchar_t *)/2 <= 127);
+  assert(a/sizeof(struct vm_vchar_t) <= 255);
 #endif
 
   i = varstack_find(text, start, len);
@@ -2154,7 +2159,7 @@ static void vm_heap_drop(struct rules_t *obj, uint16_t a) {
   }
 }
 
-static int16_t vm_val_pos(int8_t pos) {
+static int16_t vm_val_pos(int16_t pos) {
   if(pos < 0) {
     return (((pos*-1)-1)*rule_max_var_bytes())+4;
   } else if(pos == 0) {
@@ -2441,6 +2446,11 @@ static uint16_t bc_parent(struct rules_t *obj, uint8_t type, int16_t a, int16_t 
     /* LCOV_EXCL_STOP*/
   }
   struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[ret];
+  // The high byte of a variable index is data, not a negative heap offset.
+  // Only OP_SETVAL.b is ambiguous; its c field is otherwise unused here.
+  if(type == OP_SETVAL && b > INT8_MAX && c == 0) c = 2;
+  // OP_PUSH already supports a positive variable source via c == 1.
+  if(type == OP_PUSH && a > INT8_MAX && c == 0) c = 1;
   setval(node->type, type);
   setval(node->a, a);
   setval(node->b, b);
@@ -2839,8 +2849,12 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
           ) {
           max = MAX(max, (int8_t)getval(node->a));
         }
+        // OP_SETVAL.a is an unsigned global-variable destination, not a signed
+        // temporary/heap reference. A high destination (128..254) must not
+        // split the statement before SETVAL, or its source stays unresolved.
         if(((c = bc_before(a)) >= 0) &&
-           ((((int8_t)getval(node->a) < 0 && gettype(obj->bc.buffer[a]) != OP_PUSH)) ||
+           ((((int8_t)getval(node->a) < 0 && gettype(obj->bc.buffer[a]) != OP_PUSH &&
+               gettype(obj->bc.buffer[a]) != OP_SETVAL)) ||
            gettype(obj->bc.buffer[a]) == OP_JMP ||
            gettype(obj->bc.buffer[a]) == OP_TEST ||
            gettype(obj->bc.buffer[a]) == OP_RET)) {
@@ -2909,7 +2923,7 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
       /* LCOV_EXCL_STOP*/
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
-      int8_t d = (int8_t)getval(x->a);
+      int16_t d = (int8_t)getval(x->a);
 
       if(!(gettype(x->type) == OP_GETVAL || is_op_and_math(gettype(x->type)) ||
            ((gettype(x->type) == OP_CALL || gettype(x->type) == OP_TEST) && d > 0))) {
@@ -3036,7 +3050,7 @@ static int8_t bc_assign_slots(struct rules_t *obj) {
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
 
-      int8_t d = (int8_t)getval(x->a);
+      int16_t d = (int8_t)getval(x->a);
 
       /*
        * A pushed string is a number in the variable stack, not a temporary
@@ -3276,7 +3290,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
       tmp1 = nrbytes;
       tmp1B = -1;
 
-      if(getval(x->a) >= 0) {
+      if((int8_t)getval(x->a) >= 0) {
         tmp1B = tmp1;
         while((tmp1B = bc_before(tmp1B)) != -1 && tmp1B >= limit) {
           struct vm_top_t *xB = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
@@ -3312,8 +3326,9 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             break;
           }
           /* LCOV_EXCL_STOP*/
-          int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
-          int8_t yA = getval(y->a);
+          uint8_t xT = getval(x->type);
+          int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
+          int16_t yA = (int8_t)getval(y->a);
 
           setval(x->type, getval(y->type));
           setval(x->b, getval(y->b));
@@ -3333,7 +3348,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
     if(is_op_and_math(gettype(x->type))) {
       tmp1 = nrbytes;
       tmp1C = -1;
-      if(getval(x->c) >= 0) {
+      if((int8_t)getval(x->c) >= 0) {
         tmp1C = tmp1;
         while((tmp1C = bc_before(tmp1C)) != -1) {
           struct vm_top_t *xC = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
@@ -3374,8 +3389,9 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             if(!bc_math_movable(gettype(y->type))) {
               break;
             }
-            int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
-            int8_t yA = getval(y->a);
+            uint8_t xT = getval(x->type);
+          int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
+          int16_t yA = (int8_t)getval(y->a);
 
             setval(x->type, getval(y->type));
             setval(x->b, getval(y->b));
@@ -3397,7 +3413,7 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
       tmp1 = nrbytes;
       tmp1B = -1;
 
-      if(getval(x->b) >= 0) {
+      if((int8_t)getval(x->b) >= 0) {
         tmp1B = tmp1;
         while((tmp1B = bc_before(tmp1B)) != -1) {
           struct vm_top_t *xB = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
@@ -3437,8 +3453,9 @@ static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit
             if(!bc_math_movable(gettype(y->type))) {
               break;
             }
-            int8_t xT = getval(x->type), xA = getval(x->a), xB = getval(x->b), xC = getval(x->c);
-            int8_t yA = getval(y->a);
+            uint8_t xT = getval(x->type);
+          int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
+          int16_t yA = (int8_t)getval(y->a);
 
             setval(x->type, getval(y->type));
             setval(x->b, getval(y->b));
@@ -3648,7 +3665,8 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
               struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[tmp2];
 
               if(gettype(x->type) != OP_GETVAL) {
-                int8_t a = (int8_t)getval(x->type), d = (int8_t)getval(x->c);
+                int8_t a = getval(x->type);
+                int16_t d = (int8_t)getval(x->c);
 
                 tmp2B = bc_find_math_dep(obj, tmp2, getval(x->b));
                 if(tmp2B == -1) {
@@ -3718,7 +3736,8 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
 
                 a_a = rule_operators[a_is_op].associativity;
                 if(a_a == 2) {
-                  int8_t a = (int8_t)getval(x->type), d = (int8_t)getval(x->c);
+                  int8_t a = getval(x->type);
+                int16_t d = (int8_t)getval(x->c);
 
                   tmp2B = bc_find_math_dep(obj, tmp2, getval(x->b));
                   if(tmp2B == -1) {
@@ -6076,11 +6095,11 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   STEP_GETVAL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
 
-    uint16_t b = (int8_t)getval(node->b)*sizeof(struct vm_vchar_t);
-    int16_t a = vm_val_pos(getval(node->a));
+    uint16_t b = (uint8_t)getval(node->b)*sizeof(struct vm_vchar_t);
+    int16_t a = vm_val_pos((int8_t)getval(node->a));
 
 #if RULES_VALIDATE_BYTECODE
-    if((int8_t)getval(node->b) < 0) {
+    if((uint8_t)getval(node->b)*sizeof(struct vm_vchar_t) >= varstack->nrbytes) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6195,7 +6214,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
 
 #if RULES_VALIDATE_BYTECODE
-    if((int8_t)getval(node->a) < 0) {
+    if((uint8_t)getval(node->a)*sizeof(struct vm_vchar_t) >= varstack->nrbytes) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6207,8 +6226,8 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     // }
 #endif
 
-    if((int8_t)getval(node->b) < 0) {
-      uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
+    if((int8_t)getval(node->b) < 0 && getval(node->c) != 2) {
+      uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       int16_t b = vm_val_pos((int8_t)getval(node->b));
 
 #if RULES_VALIDATE_BYTECODE
@@ -6252,9 +6271,9 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
 
       vm_stack_clear();
-    } else if((int8_t)getval(node->b) > 0) {
-      uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
-      uint16_t b = (int8_t)(getval(node->b)-1)*sizeof(struct vm_vchar_t);
+    } else if((int8_t)getval(node->b) > 0 || getval(node->c) == 2) {
+      uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
+      uint16_t b = ((uint8_t)getval(node->b)-1)*sizeof(struct vm_vchar_t);
 
 #if RULES_VALIDATE_BYTECODE
       if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
@@ -6275,7 +6294,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
       vm_stack_clear();
     } else { // node->b == 0
-      uint16_t a = (int8_t)getval(node->a)*sizeof(struct vm_vchar_t);
+      uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = ((int8_t)getval(node->b)+1)*rule_max_var_bytes();
 
       if(rules_gettop() >= 1) {
@@ -6304,7 +6323,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
   STEP_PUSH: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
-    if((int8_t)getval(node->a) < 0) {
+    if((int8_t)getval(node->a) < 0 && getval(node->c) != 1) {
       int16_t a = vm_val_pos((int8_t)getval(node->a));
 
 #if RULES_VALIDATE_BYTECODE
@@ -6318,7 +6337,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
 
       vm_stack_push(a, &obj->heap->buffer[a]);
     } else {
-      uint16_t a = (uint8_t)(getval(node->a)-1)*sizeof(struct vm_vchar_t);
+      uint16_t a = ((uint8_t)getval(node->a)-1)*sizeof(struct vm_vchar_t);
 
 #if RULES_VALIDATE_BYTECODE
       if(a + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
@@ -6342,7 +6361,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   STEP_CALL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
     int16_t a = vm_val_pos((int8_t)getval(node->a));
-    uint16_t b = (int8_t)getval(node->b);
+    uint16_t b = (uint8_t)getval(node->b);
     uint16_t c = (int8_t)getval(node->c);
 
 #if RULES_VALIDATE_BYTECODE
@@ -6352,7 +6371,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       return -1;
       /* LCOV_EXCL_STOP*/
     }
-    if((int8_t)getval(node->b) < 0) {
+    if(c != 0 && b >= varstack->nrbytes / sizeof(struct vm_vchar_t)) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6881,13 +6900,13 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
 /*LCOV_EXCL_STOP*/
 
   if(rule_prepare((char **)&input->payload, &bcsize, &heapsize, &varsize, &memsize, &newlen) == -1 ||
-    (varsize/sizeof(struct vm_vchar_t)) > INT8_MAX ||
-    ((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t)) > INT8_MAX) {
-    if(varsize/sizeof(struct vm_vchar_t) > INT8_MAX) {
-      logprintf_P(F("ERROR: maximum number of 127 variables reached"));
+    (varsize/sizeof(struct vm_vchar_t)) > 255 ||
+    ((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t)) > 255) {
+    if(varsize/sizeof(struct vm_vchar_t) > 255) {
+      logprintf_P(F("ERROR: maximum number of 255 variables reached"));
     }
-    if((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t) > INT8_MAX) {
-      logprintf_P(F("ERROR: maximum number of 127 variables reached"));
+    if((varstack->nrbytes + varsize) / sizeof(struct vm_vchar_t) > 255) {
+      logprintf_P(F("ERROR: maximum number of 255 variables reached"));
     }
     if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
       /* LCOV_EXCL_START*/
@@ -7077,7 +7096,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     timestamp.second = micros();
 
     logprintf_P(F("rule #%d bytecode was created in %d microseconds"), getval(obj->nr), timestamp.second - timestamp.first);
-    logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/127"),
+    logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/255"),
       getval(obj->bc.nrbytes),
       getval(obj->bc.bufsize),
       getval(obj->heap->nrbytes),
@@ -7095,7 +7114,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       ((double)timestamp.second.tv_sec + 1.0e-9*timestamp.second.tv_nsec) -
       ((double)timestamp.first.tv_sec + 1.0e-9*timestamp.first.tv_nsec));
 
-    printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/127\n",
+    printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/255\n",
       getval(obj->bc.nrbytes),
       getval(obj->bc.bufsize),
       getval(obj->heap->nrbytes),
@@ -7155,7 +7174,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   timestamp.second = micros();
 
   logprintf_P(F("rule #%d was executed in %d microseconds"), getval(obj->nr), timestamp.second - timestamp.first);
-  logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/127"),
+  logprintf_P(F("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %d/255"),
     getval(obj->bc.nrbytes),
     getval(obj->bc.bufsize),
     getval(obj->heap->nrbytes),
@@ -7173,7 +7192,7 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     ((double)timestamp.second.tv_sec + 1.0e-9*timestamp.second.tv_nsec) -
     ((double)timestamp.first.tv_sec + 1.0e-9*timestamp.first.tv_nsec));
 
-  printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/127\n",
+  printf("bytecode: %d/%d, heap: %d/%d, stack: %d/%d bytes, varstack: %d/%d bytes, varstack slots: %lu/255\n",
     getval(obj->bc.nrbytes),
     getval(obj->bc.bufsize),
     getval(obj->heap->nrbytes),
