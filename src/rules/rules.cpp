@@ -4096,6 +4096,15 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           logprintf_P(F("ERROR: Missing operator or ';' before token %d"), pos);
           return -1;
         }
+        if(type == TEVENT && pos > 0 &&
+           prev != TTHEN && prev != TSEMICOLON && prev != TELSE && prev != TEND) {
+          /*
+           * A call of an event has no value, so it can only start a statement.
+           * It can't be an operand, an argument or (a part of) a condition.
+           */
+          logprintf_P(F("ERROR: A call of an event has no value (%d)"), pos);
+          return -1;
+        }
         if(prev == TTHEN || prev == TSEMICOLON || prev == TELSE || prev == TEND) {
           switch(type) {
             case TVAR:
@@ -4428,27 +4437,19 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             case VCHAR:
             case VINTEGER:
             case VFLOAT:
-            case VNULL: {
-            } break;
+            case VNULL:
             case LPAREN: {
-              /*
-               * A call of an event has no value. The parentheses around the whole
-               * condition are not written, so the call is the next token and
-               * the check above refuses it. Parentheses that stay hold a
-               * part of the condition: "if (foo($a) + 1) == 2 then".
-               */
-              uint16_t k = pos+1;
-              uint8_t inner = 0;
-              while(lexer_peek(text, ++k, &inner, &nstart, &nlen) >= 0 && inner == LPAREN);
-              if(inner == TEVENT) {
-                logprintf_P(F("ERROR: Expected a condition after 'if'"));
-                return -1;
-              }
             } break;
+            /*
+             * Every other token is refused by the lexer. That includes a call of
+             * an event, which has no value and can only start a statement.
+             */
+            /* LCOV_EXCL_START*/
             default: {
               logprintf_P(F("ERROR: Expected a condition after 'if'"));
               return -1;
             } break;
+            /* LCOV_EXCL_STOP*/
           }
         }
 
@@ -4944,10 +4945,15 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             ret = go;
             go = type;
           } break;
+          /*
+           * A call of an event can't be an operand, the lexer refuses it.
+           */
+          /* LCOV_EXCL_START*/
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
           } break;
+          /* LCOV_EXCL_STOP*/
         }
       } break;
       case TVAR: {
