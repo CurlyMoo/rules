@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 2.8.8)
+cmake_minimum_required(VERSION 3.5)
 
 project(rules CXX)
 set(VERSION 0.1)
@@ -18,6 +18,15 @@ if(COVERALLS)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} --coverage") # enabling coverage
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} --coverage") # enabling coverage
   add_definitions(-DCOVERALLS)
+  # The flags of the build type come after CMAKE_C(XX)_FLAGS, so -O3 of a
+  # Release build would win over -O0. Inlined and optimised code gives wrong
+  # coverage (functions that are "not hit" while their lines are).
+  set(CMAKE_C_FLAGS_RELEASE "")
+  set(CMAKE_CXX_FLAGS_RELEASE "")
+  set(CMAKE_C_FLAGS_RELWITHDEBINFO "")
+  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "")
+  set(CMAKE_C_FLAGS_MINSIZEREL "")
+  set(CMAKE_CXX_FLAGS_MINSIZEREL "")
 endif()
 
 string(TOUPPER ${CMAKE_BUILD_TYPE} BUILD_TYPE)
@@ -49,5 +58,20 @@ add_subdirectory(src)
 
 set(${PROJECT_NAME}_files ${src_files} CACHE INTERNAL "")
 
-add_executable(start main.cpp ${${PROJECT_NAME}_files} )
+# The unit tests are written in tests.txt and generated into tests.h
+find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+if(NOT PYTHON3_EXECUTABLE)
+  message(FATAL_ERROR "python3 is required to generate tests.h")
+endif()
 
+add_custom_command(
+  OUTPUT ${PROJECT_SOURCE_DIR}/tests.h
+  COMMAND ${PYTHON3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/gen_tests.py ${PROJECT_SOURCE_DIR}/tests.txt ${PROJECT_SOURCE_DIR}/tests.h
+  DEPENDS ${PROJECT_SOURCE_DIR}/tests.txt ${PROJECT_SOURCE_DIR}/gen_tests.py
+  COMMENT "Generating tests.h from tests.txt"
+  VERBATIM)
+
+add_executable(start main.cpp ${PROJECT_SOURCE_DIR}/tests.h ${${PROJECT_NAME}_files} )
+
+enable_testing()
+add_test(NAME rules-regression COMMAND start)

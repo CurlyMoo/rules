@@ -26,7 +26,7 @@ int strnicmp(char const *a, char const *b, size_t len) {
     return 0;
   }
 
-  for(;i++<len; a++, b++) {
+  for(;; a++, b++) {
     uint8_t x = 0, y = 0;
 #if (!defined(NON32XFER_HANDLER) && defined(MMU_SEC_HEAP)) || defined(COVERALLS)
     if((void *)a >= (void *)MMU_SEC_HEAP) {
@@ -47,9 +47,9 @@ int strnicmp(char const *a, char const *b, size_t len) {
     }
 #endif
     int d = tolower(x) - tolower(y);
-    if(d != 0 || !x || i == len) {
+    /* len is at least 1, so the last character always returns */
+    if(d != 0 || !x || ++i == len) {
       return d;
     }
   }
-  return -1;
 }

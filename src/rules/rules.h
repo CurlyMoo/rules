@@ -175,6 +175,9 @@ int8_t rule_by_name(struct rules_t **rule, uint8_t nrrules, char *name);
 int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrrules, struct pbuf *mempool, void *userdata);
 int8_t rule_run(struct rules_t *rule, uint8_t validate);
 void rules_gc(struct rules_t ***rules, uint8_t *nrrules);
+#ifndef ESP8266
+uint16_t rules_test_varstack_nrbytes(void);
+#endif
 
 void rules_pushnil(void);
 void rules_pushfloat(float nr);

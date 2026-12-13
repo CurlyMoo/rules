@@ -17,13 +17,15 @@
 
 #include "../../common/uint32float.h"
 #include "../../common/log.h"
+#include "../rounding.h"
 #include "../function.h"
 #include "../rules.h"
 
 int8_t rule_function_coalesce_callback(void) {
   float x = 0, z = 0;
   const char *a = NULL;
-  uint8_t nr = rules_gettop(), loop = 1, y = 0;
+  uint8_t nr = rules_gettop(), loop = 1;
+  uint16_t y = 0;
 
   for(y=1;y<=nr && loop == 1;y++) {
     switch(rules_type(y)) {
@@ -47,13 +49,16 @@ int8_t rule_function_coalesce_callback(void) {
     rules_remove(nr--);
   }
 
-  if(a != NULL) {
+  if(loop == 1) {
+    /* Only NULL arguments */
+    rules_pushnil();
+  } else if(a != NULL) {
 #ifdef DEBUG
       printf("\tcoalesce = %s\n", a);
 #endif
       rules_pushstring((char *)a);
   } else {
-    if(modff(x, &z) == 0) {
+    if(modff(x, &z) == 0 && rules_round_result_fits_int((double)x)) {
 #ifdef DEBUG
       printf("\tcoalesce = %d\n", (int)x);
 #endif

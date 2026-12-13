@@ -17,6 +17,7 @@
   #include <Arduino.h>
 #else
   #define strcpy_P strcpy
+  #define strncpy_P strncpy
   #define strlen_P strlen
   #define F
   #define PSTR
@@ -34,69 +35,54 @@ void _logprintln(const char *file, unsigned int line, char *msg) {
 #endif
 }
 
+/*
+ * A log message must never need the heap: it is also used when the heap is
+ * exhausted, and then an allocation here would abort without the message ever
+ * being printed. The message is formatted on the stack and truncated if it is
+ * longer than the buffer.
+ */
+#define LOG_FMT_MAX 128
+#define LOG_MSG_MAX 192
+
 void _logprintf(const char *file, unsigned int line, char *fmt, ...) {
-  char *str = NULL;
+  char str[LOG_MSG_MAX];
 
-  va_list ap, apcpy;
-  va_copy(apcpy, ap);
-  va_start(apcpy, fmt);
-
-  int bytes = vsnprintf(NULL, 0, fmt, apcpy);
-
-  va_end(apcpy);
-  if((str = (char *)MALLOC(bytes+1)) == NULL) {
-    OUT_OF_MEMORY
-  }
+  va_list ap;
   va_start(ap, fmt);
-  vsprintf(str, fmt, ap);
+  int bytes = vsnprintf(str, sizeof(str), fmt, ap);
   va_end(ap);
 
-  _logprintln(file, line, str);
+  if(bytes < 0) {
+    return;
+  }
 
-  FREE(str);
+  _logprintln(file, line, str);
 }
 
 void _logprintln_P(const char *file, unsigned int line, const __FlashStringHelper *msg) {
-  PGM_P p = (PGM_P)msg;
-  int len = strlen_P((const char *)p);
-  char *str = (char *)MALLOC(len+1);
-  if(str == NULL) {
-    OUT_OF_MEMORY
-  }
-  strcpy_P(str, p);
+  char str[LOG_MSG_MAX];
+
+  strncpy_P(str, (PGM_P)msg, sizeof(str)-1);
+  str[sizeof(str)-1] = '\0';
 
   _logprintln(file, line, str);
-
-  FREE(str);
 }
 
 void _logprintf_P(const char *file, unsigned int line, const __FlashStringHelper *fmt, ...) {
-  PGM_P p = (PGM_P)fmt;
-  int len = strlen_P((const char *)p);
-  char *foo = (char *)MALLOC(len+1);
-  if(foo == NULL) {
-    OUT_OF_MEMORY
-  }
-  strcpy_P(foo, p);
+  char foo[LOG_FMT_MAX];
+  char str[LOG_MSG_MAX];
 
-  char *str = NULL;
+  strncpy_P(foo, (PGM_P)fmt, sizeof(foo)-1);
+  foo[sizeof(foo)-1] = '\0';
 
-  va_list ap, apcpy;
-  va_copy(apcpy, ap);
-  va_start(apcpy, fmt);
-
-  int bytes = vsnprintf(NULL, 0, foo, apcpy);
-
-  va_end(apcpy);
-  if((str = (char *)MALLOC(bytes+1)) == NULL) {
-    OUT_OF_MEMORY
-  }
+  va_list ap;
   va_start(ap, fmt);
-  vsprintf(str, foo, ap);
+  int bytes = vsnprintf(str, sizeof(str), foo, ap);
   va_end(ap);
 
-  _logprintln(file, line, str);
+  if(bytes < 0) {
+    return;
+  }
 
-  FREE(foo);
-  FREE(str);
+  _logprintln(file, line, str);
 }

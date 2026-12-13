@@ -36,6 +36,7 @@
 #include "../common/strnicmp.h"
 #include "rules.h"
 #include "operator.h"
+#include "integer.h"
 #include "function.h"
 
 #define EPSILON 0.000001f
@@ -114,6 +115,16 @@ static void *jmptbl[JMPSIZE] = { NULL };
  * block and when calling an event.
  */
 #define TCEVENT 30
+
+/*
+ * Validate the operands of every bytecode instruction before it is executed.
+ * These checks were compiled in for DEBUG builds only, which left release
+ * builds with out-of-bounds reads whenever the bytecode did not match the
+ * variable stack. Set to 0 to save a little flash.
+ */
+#ifndef RULES_VALIDATE_BYTECODE
+#define RULES_VALIDATE_BYTECODE 1
+#endif
 
 #if defined(DEBUG) || defined(COVERALLS)
 uint16_t memused = 0;
@@ -215,6 +226,21 @@ typedef struct rule_timer_t {
 
 static struct rule_stack_t *varstack = NULL;
 static struct rule_stack_t *stack = NULL;
+/*
+ * The VM stack is not reserved in the mempool, it grows into the free memory
+ * behind the heap. stack_capacity is the number of bytes that are really
+ * available (up to the end of the pool or the rules that are still to be
+ * parsed). A push beyond it sets stack_overflow instead of writing.
+ */
+static uint16_t stack_capacity = 0xFFFF;
+static uint8_t stack_overflow = 0;
+/*
+ * The lexer predicts the size of the bytecode and the buffer has that size.
+ * An opcode that does not fit is not written, bc_overflow is set and the rule
+ * is refused. A debug or coverage build stops at the assert instead, so the
+ * tests and the fuzzer see a wrong prediction.
+ */
+static uint8_t bc_overflow = 0;
 static struct rule_timer_t timestamp;
 
 static uint8_t group = 1;
@@ -297,39 +323,69 @@ static int32_t is_operator(char *text, uint16_t *pos, uint16_t size) {
   return -1;
 }
 
-static int8_t lexer_parse_number(char *text, uint16_t len, uint16_t *pos) {
+/*
+ * The only caller starts at a digit or at a '-' that is followed by a digit,
+ * with at least one character left.
+ */
+static void lexer_parse_number(char *text, uint16_t len, uint16_t *pos) {
   uint16_t i = 0, nrdot = 0;
-
-  if(*pos >= len) {
-    return -1;
-  }
-
   char current = getval(text[*pos]);
 
-  if(isdigit((unsigned char)current) || current == '-') {
-    /*
-     * The dot cannot be the first character
-     * and we cannot have more than 1 dot
-     */
-    while(*pos < len &&
-        (
-          isdigit((unsigned char)current) ||
-          (i == 0 && current == '-') ||
-          (i > 0 && nrdot == 0 && current == '.')
-        )
-      ) {
-      if(current == '.') {
-        nrdot++;
-      }
-      (*pos)++;
-      current = getval(text[*pos]);
-      i++;
+  /*
+   * The dot cannot be the first character
+   * and we cannot have more than 1 dot
+   */
+  while(*pos < len &&
+      (
+        isdigit((unsigned char)current) ||
+        (i == 0 && current == '-') ||
+        (i > 0 && nrdot == 0 && current == '.')
+      )
+    ) {
+    if(current == '.') {
+      nrdot++;
     }
-
-    return 0;
-  } else {
-    return -1;
+    (*pos)++;
+    current = getval(text[*pos]);
+    i++;
   }
+}
+
+/*
+ * A keyword (if, then, else, elseif, end, on, null) is only a keyword when it
+ * is not the start of a longer word. Otherwise `oncat(` is read as `on cat(`,
+ * `ifon` as `if on` and `endend` as `end end`.
+ */
+static uint8_t lexer_keyword_end(char *text, uint16_t len, uint16_t pos) {
+  if(pos >= len) {
+    return 1;
+  }
+  char current = getval(text[pos]);
+  return !((current >= 'a' && current <= 'z') ||
+           (current >= 'A' && current <= 'Z') ||
+           (current >= '0' && current <= '9') ||
+           current == '_');
+}
+
+/*
+ * Names (events) are stored as plain characters in the token buffer and are
+ * terminated by the type byte of the next token. lexer_peek() therefore only
+ * accepts printable characters in them, so reject anything else, and an empty
+ * name, before it desynchronizes the token stream.
+ */
+static uint8_t lexer_valid_name(char *text, uint16_t start, uint16_t end) {
+  uint16_t i = 0;
+
+  if(end <= start || end - start > UINT8_MAX) {
+    return 0;
+  }
+  for(i=start;i<end;i++) {
+    unsigned char c = getval(text[i]);
+    if(c <= 32 || c >= 127) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static uint16_t lexer_parse_string(char *text, uint16_t len, uint16_t *pos) {
@@ -357,13 +413,8 @@ static uint16_t lexer_parse_string(char *text, uint16_t len, uint16_t *pos) {
 
 static int8_t lexer_parse_quoted_string(char *text, uint16_t len, uint16_t *pos) {
   uint8_t start = 0;
-  unsigned char current = 0;
-
-  if(*pos >= len) {
-    return -1;
-  }
-
-  current = getval(text[*pos]);
+  /* The only caller starts at a quote that lies inside the text. */
+  unsigned char current = getval(text[*pos]);
 
   while(*pos < len) {
     if((current < 9 || current > 10) && (current < 32 || current > 127)) {
@@ -421,9 +472,216 @@ static int8_t lexer_parse_skip_characters(char *text, uint16_t len, uint16_t *po
   return 0;
 }
 
-static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len) {
+/*
+ * A group that holds nothing but one constant, for example "(10)", "( 1.5 )",
+ * "(-3)", "('x')" or "((4))". Such a group is the same as the constant itself,
+ * so the tokenizer drops its parentheses.
+ */
+static uint8_t lexer_const_group(char *text, uint16_t len, uint16_t pos) {
+  uint16_t i = pos, layers = 0, digits = 0;
+  char c = 0;
+
+  while(i < len && getval(text[i]) == '(') {
+    layers++;
+    i++;
+    while(i < len && isspace(getval(text[i]))) {
+      i++;
+    }
+  }
+  /* The caller starts at a '(', so there is at least one layer */
+  if(i >= len) {
+    return 0;
+  }
+  c = getval(text[i]);
+  if(c == '\'' || c == '"') {
+    i++;
+    while(i < len && getval(text[i]) != c) {
+      if(getval(text[i]) == '\\' && i+1 < len) {
+        i++;
+      }
+      i++;
+    }
+    if(i >= len) {
+      return 0;
+    }
+    i++;
+  } else if(tolower(c) == 'n' && i+3 < len && tolower(getval(text[i+1])) == 'u' &&
+            tolower(getval(text[i+2])) == 'l' && tolower(getval(text[i+3])) == 'l' &&
+            lexer_keyword_end(text, len, i+4)) {
+    i += 4;
+  } else {
+    if(c == '-') {
+      i++;
+    }
+    while(i < len && isdigit(getval(text[i]))) {
+      i++;
+      digits++;
+    }
+    if(i < len && getval(text[i]) == '.') {
+      i++;
+      while(i < len && isdigit(getval(text[i]))) {
+        i++;
+        digits++;
+      }
+    }
+    if(digits == 0) {
+      return 0;
+    }
+  }
+  while(layers > 0) {
+    while(i < len && isspace(getval(text[i]))) {
+      i++;
+    }
+    if(i >= len || getval(text[i]) != ')') {
+      return 0;
+    }
+    i++;
+    layers--;
+  }
+  return 1;
+}
+
+/*
+ * The condition of an if can be one group: "if ($a) then" or "if ($a + 1) then".
+ * The parentheses around the whole condition mean nothing, so they are not written
+ * as tokens. That makes it the same as "if $a then" and "if $a + 1 then".
+ * pos is the position behind the `if`. The layers of parentheses are an unbroken row
+ * of '(' behind the `if` and an unbroken row of ')' in front of the `then`. The
+ * number of layers is returned, with the position of the closing parenthesis of the
+ * innermost layer and of the outermost layer. Every ')' from the first to the
+ * last position is one of them.
+ */
+static uint16_t lexer_group_end(char *text, uint16_t len, uint16_t start) {
+  uint16_t i = start;
+  int16_t depth = 0;
+
+  for(;i<len;i++) {
+    char c = getval(text[i]);
+    if(c == '\'' || c == '"') {
+      i++;
+      while(i < len && getval(text[i]) != c) {
+        if(getval(text[i]) == '\\' && i+1 < len) {
+          i++;
+        }
+        i++;
+      }
+    } else if(c == '(') {
+      depth++;
+    } else if(c == ')') {
+      depth--;
+      if(depth == 0) {
+        return i;
+      }
+    }
+  }
+  return 0;
+}
+
+static uint16_t lexer_outer_group(char *text, uint16_t len, uint16_t pos, int32_t *inner_close, int32_t *outer_close, uint8_t start_of_rule) {
+  uint16_t nr = 0, end = 0;
+
+  /*
+   * "if(" at the start of a rule is a call and not an if, that stays an error.
+   * Further on in a rule it is the same as "if (".
+   */
+  if(pos >= len || (start_of_rule == 1 && !isspace(getval(text[pos])))) {
+    return 0;
+  }
+  lexer_parse_skip_characters(text, len, &pos);
+  if(pos >= len || getval(text[pos]) != '(') {
+    return 0;
+  }
+  uint16_t last = lexer_group_end(text, len, pos);
+  if(last == 0) {
+    return 0;
+  }
+  end = last+1;
+  lexer_parse_skip_characters(text, len, &end);
+  if(!(end+3 < len &&
+       tolower(getval(text[end])) == 't' && tolower(getval(text[end+1])) == 'h' &&
+       tolower(getval(text[end+2])) == 'e' && tolower(getval(text[end+3])) == 'n' &&
+       lexer_keyword_end(text, len, end+4))) {
+    return 0;
+  }
+  *outer_close = last;
+  while(1) {
+    nr++;
+    *inner_close = last;
+    /* Is there another group that takes all of this one? */
+    uint16_t inner = pos+1;
+    lexer_parse_skip_characters(text, len, &inner);
+    if(inner >= len || getval(text[inner]) != '(') {
+      break;
+    }
+    /* The group at 'pos' is closed, so this group inside it is closed too */
+    uint16_t inner_last = lexer_group_end(text, len, inner);
+    uint16_t after = inner_last+1;
+    lexer_parse_skip_characters(text, len, &after);
+    if(after != last) {
+      break;
+    }
+    pos = inner;
+    last = inner_last;
+  }
+  return nr;
+}
+
+/*
+ * Finding token number "skip" means walking over all tokens in front of it. The
+ * parser asks for one token after the other, so the walk would start again at
+ * the first token every time. The position behind the last token that was found
+ * is remembered, and the next call continues there when it asks for the same
+ * token or one further on. The parser also looks at the token in front of the
+ * one it just asked for, so the start of that token is remembered too.
+ *
+ * Only the position is kept, no token data. It stays right as long as the tokens
+ * in front of it keep their size, which is true while the tokens are made and
+ * while the parser replaces a token by another of the same size. Moving tokens
+ * (lexer_clear) and starting on a text (rule_prepare, rule_create) forget it.
+ */
+static struct {
+  char *text;
+  /*
+   * Two entries: the position behind the token that was asked for, and the
+   * position of the token in front of that one. The parser often asks for a
+   * token and then for the one before it, which the second entry answers
+   * without a walk from the first token. "last" is where the token in front of
+   * "pos" starts, or 0xFFFF when that is not known.
+   */
+  uint16_t nr[2];
+  uint16_t pos[2];
+  uint16_t last[2];
+} peek_cache = { NULL, { 0, 0xFFFF }, { 0, 0 }, { 0xFFFF, 0xFFFF } };
+
+static void lexer_peek_reset(void) {
+  peek_cache.text = NULL;
+  peek_cache.nr[0] = 0;
+  peek_cache.nr[1] = 0xFFFF;
+  peek_cache.pos[0] = 0;
+  peek_cache.pos[1] = 0;
+  peek_cache.last[0] = 0xFFFF;
+  peek_cache.last[1] = 0xFFFF;
+}
+
+static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len, uint8_t cached) {
   uint16_t i = 0, nr = 0;
   uint8_t loop = 1;
+
+  /*
+   * "last" is where the token in front of the one that is read next starts.
+   */
+  uint16_t last = 0xFFFF;
+  if(cached == 1 && peek_cache.text == *text) {
+    if(peek_cache.nr[0] <= skip) {
+      i = peek_cache.pos[0];
+      nr = peek_cache.nr[0];
+      last = peek_cache.last[0];
+    } else if(peek_cache.nr[1] <= skip) {
+      i = peek_cache.pos[1];
+      nr = peek_cache.nr[1];
+      last = peek_cache.last[1];
+    }
+  }
 
   while(loop) {
 #ifdef ESP8266
@@ -511,16 +769,85 @@ static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *s
       } break;
       /* LCOV_EXCL_START*/
       default: {
-        logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+        /*
+         * Only reachable with a token stream that is not valid.
+         */
+        logprintf_P(F("ERROR: Invalid token in rule"));
         return -1;
       } break;
       /* LCOV_EXCL_STOP*/
     }
     if(skip == nr++) {
+      if(*type != TEOF && cached == 1) {
+        peek_cache.text = *text;
+        peek_cache.nr[0] = nr;
+        peek_cache.pos[0] = i;
+        peek_cache.last[0] = *start;
+        if(nr == 1) {
+          /* The first token starts at 0 and nothing is in front of it. */
+          peek_cache.nr[1] = 0;
+          peek_cache.pos[1] = 0;
+          peek_cache.last[1] = 0xFFFF;
+        } else if(last != 0xFFFF) {
+          peek_cache.nr[1] = nr-2;
+          peek_cache.pos[1] = last;
+          peek_cache.last[1] = 0xFFFF;
+        } else {
+          peek_cache.nr[1] = 0xFFFF;
+        }
+      }
       return i;
     }
+    last = *start;
   }
   return -1;
+}
+
+/*
+ * Compile with RULES_PEEK_VERIFY to check every answer of the cache against the
+ * walk from the first token.
+ */
+
+/* LCOV_EXCL_START*/
+static int16_t lexer_peek(char **text, uint16_t skip, uint8_t *type, uint16_t *start, uint16_t *len) {
+  int16_t ret = lexer_peek_walk(text, skip, type, start, len, 1);
+#ifdef RULES_PEEK_VERIFY
+  uint8_t type1 = 0;
+  uint16_t start1 = 0, len1 = 0;
+  int16_t ret1 = lexer_peek_walk(text, skip, &type1, &start1, &len1, 0);
+  if(ret1 != ret || (ret >= 0 && (type1 != *type || start1 != *start || len1 != *len))) {
+    fprintf(stderr, "PEEK CACHE MISMATCH skip %d: %d/%d %d/%d %d/%d %d/%d\n", skip, ret, ret1, *type, type1, *start, start1, *len, len1);
+    abort();
+  }
+#endif
+  return ret;
+}
+/* LCOV_EXCL_STOP*/
+
+/* Discard variable entries appended while compiling a rule that failed. */
+static void varstack_rollback(uint16_t nrbytes) {
+  /*
+   * The checkpoint is taken after the variable stack was allocated and the
+   * stack only grows while a rule is created, so this can not happen. It is
+   * kept so a wrong checkpoint can not make the loop below run past zero.
+   */
+  /* LCOV_EXCL_START*/
+  if(varstack == NULL || nrbytes > getval(varstack->nrbytes)) {
+    return;
+  }
+  /* LCOV_EXCL_STOP*/
+
+  uint16_t current = getval(varstack->nrbytes);
+
+  while(current > nrbytes) {
+    struct vm_vchar_t *value = (struct vm_vchar_t *)&varstack->buffer[current - sizeof(struct vm_vchar_t)];
+
+    FREE(value->value);
+    memset(value, 0, sizeof(struct vm_vchar_t));
+    current -= sizeof(struct vm_vchar_t);
+  }
+
+  setval(varstack->nrbytes, nrbytes);
 }
 
 static int32_t varstack_find(char **text, uint16_t start, uint16_t len) {
@@ -530,7 +857,10 @@ static int32_t varstack_find(char **text, uint16_t start, uint16_t len) {
   for(i=0;i<a;i++) {
     if(gettype(varstack->buffer[i]) == VCHAR) {
       struct vm_vchar_t *old = (struct vm_vchar_t *)&varstack->buffer[i];
-      if(len == old->len) {
+      /*
+       * A released entry has no string anymore and must not match an empty one.
+       */
+      if(len == old->len && old->value != NULL) {
         for(x=0;x<len;x++) {
           if(getval(old->value[x]) != getval((*text)[start+x])) {
             break;
@@ -585,7 +915,9 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
       void *oldptr = (void *)varstack->buffer;
 
       if((varstack->buffer = (unsigned char *)REALLOC(varstack->buffer, varstack->bufsize+sizeof(struct vm_vchar_t))) == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY
+        /* LCOV_EXCL_STOP*/
       }
       memset(&varstack->buffer[varstack->bufsize], 0, sizeof(struct vm_vchar_t));
       varstack->bufsize += sizeof(struct vm_vchar_t);
@@ -600,8 +932,20 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
     }
   }
 
+  if(i != -1 && value->value != NULL) {
+    /*
+     * A recycled entry still owns the string of its previous use.
+     */
+#if defined(DEBUG) || defined(COVERALLS)
+    memused -= getval(value->len)+1;
+#endif
+    FREE(value->value);
+    value->value = NULL;
+  }
   if((value->value = (char *)MALLOC(len+1)) == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY;
+    /* LCOV_EXCL_STOP*/
   }
   memset(value->value, 0, len+1);
   for(uint16_t x=0;x<len;x++) {
@@ -633,14 +977,56 @@ static int8_t rule_prepare(char **text,
   uint16_t *bcsize, uint16_t *heapsize, uint16_t *stacksize,
   uint16_t *memsize, uint16_t *len) {
 
+  lexer_peek_reset();
+
   uint16_t pos = 0, nrblocks = 0, tpos = 0;
   uint16_t nrtokens = 0, l_func_pos = 0, l_lparen_pos = 0;
+  /*
+   * Token number of the last function or event name, and which of the open
+   * parentheses belong to a call. An operator inside the arguments of a call
+   * does not make the condition of an if a comparison: "if max(1 + 2) then"
+   * still needs an OP_TEST for the result of the call.
+   */
+  uint16_t func_token_nr = 0;
+  uint32_t call_mask = 0;
+  /*
+   * Which of the open parentheses are written as token. The parentheses around one
+   * character, "(4)", are dropped, so a ')' has to know if its own '(' was dropped:
+   * the last '(' is not the one that belongs to it in "max(1, (3))" and "((3) + 1)".
+   */
+  uint32_t paren_mask = 0;
+  /*
+   * Which of the open blocks has an `else`: an `elseif` or a second `else`
+   * is not allowed behind it
+   */
+  uint32_t else_seen = 0;
   uint8_t ctx = 0, do_clear = 1;
+  /*
+   * The operators on the top level of the condition of an `if`: 0 is none, 1 only
+   * arithmetic ones ("if $a + $b then"), 2 at least one comparison or logical
+   * operator. Only a condition with arithmetic operators needs an OP_TEST.
+   */
+  uint8_t cond_op = 0, cond_active = 0;
   int8_t nrhooks = 0, do_test = 1;
+  /* The layers of parentheses around a whole condition that are not written as token */
+  int32_t outer_in = -1, outer_out = -1;
+  uint16_t nrouter = 0, outer_left = 0;
   char current = 0, next = 0;
 
   while(pos < *len) {
     lexer_parse_skip_characters(*text, *len, &pos);
+
+    /*
+     * Only whitespace was left: there is no token to parse. Continuing would
+     * read past the end of the text and underflow the token length below.
+     * Every token skips the whitespace behind it and the first iteration is
+     * not reached for whitespace only, so this is a guard that is not reached.
+     */
+    /* LCOV_EXCL_START*/
+    if(pos >= *len) {
+      break;
+    }
+    /* LCOV_EXCL_STOP*/
 
     next = 0;
 
@@ -674,6 +1060,12 @@ static int8_t rule_prepare(char **text,
         return -1;
       } else {
         uint16_t len = pos - s;
+
+        /* The length of a varstack entry is stored in a single byte */
+        if(len > UINT8_MAX) {
+          logprintf_P(F("ERROR: a string can be at most %d characters long"), UINT8_MAX);
+          return -1;
+        }
         nrtokens++;
 
         if(varstack_find(text, s+1, len) == -1) {
@@ -722,8 +1114,8 @@ static int8_t rule_prepare(char **text,
             setval((*text)[tpos+x], '\\');
             current = 't';
           } else if(current == '\\' && next == 'n') {
-            s+=2;
-            len-=2;
+            s++;
+            len--;
             current = 10;
           } else if(current == '\\' && next == 't') {
             s++;
@@ -750,18 +1142,29 @@ static int8_t rule_prepare(char **text,
       }
     } else if(isdigit(current) || (current == '-' && pos < *len && isdigit(next))) {
       if(ctx == TCEVENT) {
-        /* LCOV_EXCL_START*/
         /* FIXME */
         if((*len - pos) > 5) {
           logprintf_P(F("ERROR: event arguments can only contain variables at '%.5s...'"), &(*text)[pos]);
         } else {
           logprintf_P(F("ERROR: event arguments can only contain variables at '%.5s'"), &(*text)[pos]);
         }
-        /* LCOV_EXCL_STOP*/
         return -1;
       }
       uint16_t newlen = 0;
       lexer_parse_number(&(*text)[pos], *len-pos, &newlen);
+
+      /*
+       * The tokens are written over the rule text. A number is stored as
+       * one token byte plus its digits, one byte more than the text it
+       * replaces, so the token write position must be behind the read
+       * position. Without any whitespace in front (a rule starting with
+       * `if(1 == 1)`) the token overwrites the first digit and the number
+       * silently becomes a different value.
+       */
+      if(tpos >= pos) {
+        logprintf_P(F("ERROR: Missing whitespace in front of '%.5s', for example after 'if'"), &(*text)[pos]);
+        return -1;
+      }
 
 #if defined(DEBUG)
       assert(pos + newlen <= *len);
@@ -773,7 +1176,9 @@ static int8_t rule_prepare(char **text,
       setval((*text)[pos+newlen], 0);
       char *cpy = (char *)MALLOC(newlen+1);
       if(cpy == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY;
+        /* LCOV_EXCL_STOP*/
       }
       memset(cpy, 0, newlen+1);
       for(uint16_t x=0;x<newlen;x++) {
@@ -808,7 +1213,12 @@ static int8_t rule_prepare(char **text,
                 val |= (getval((*text)[start+2]) & 0xFF) << 16;
                 val |= (getval((*text)[start+3]) & 0xFF) << 8;
                 val |= (getval((*text)[start+4]) & 0xFF);
-                if(type == VINTEGER && val == (uint32_t)var) {
+                /*
+                 * An earlier integer only matches a number that is an
+                 * integer itself. (uint32_t)99.34 is 99, but 99.34 is stored
+                 * as a float and needs a heap slot of its own.
+                 */
+                if(type == VINTEGER && modff(var, &nr) == 0 && fabsf(var) < 2147483648.0f && val == (uint32_t)(int32_t)var) {
                   match = 1;
                 } else if(type == VFLOAT) {
                   float var1 = 0;
@@ -828,7 +1238,9 @@ static int8_t rule_prepare(char **text,
                 setval((*text)[start+1+len], 0);
                 char *cpy = (char *)MALLOC(len + 1);
                 if(cpy == NULL) {
+                  /* LCOV_EXCL_START*/
                   OUT_OF_MEMORY;
+                  /* LCOV_EXCL_STOP*/
                 }
                 memset(cpy, 0, len+1);
                 for(uint16_t x=0;x<len;x++) {
@@ -883,6 +1295,7 @@ static int8_t rule_prepare(char **text,
           }
         }
       }
+
       nrtokens++;
       if(newlen < 4) {
         switch(newlen) {
@@ -911,8 +1324,8 @@ static int8_t rule_prepare(char **text,
            */
           setval((*text)[tpos], VINTEGER); tpos++;
           x = (uint32_t)var;
-          if((var < 0 && var < -8388608) || (var > 0 && var > 16777215)) {
-            logprintf_P(F("FATAL: Integer %g is out of range"), __FUNCTION__, __LINE__, (double)var);
+          if((var < 0 && var < RULES_INTEGER_MIN) || (var > RULES_INTEGER_MAX)) {
+            logprintf_P(F("ERROR: Number %g is out of range (%ld to %ld)"), (double)var, (long)RULES_INTEGER_MIN, (long)RULES_INTEGER_MAX);
             return -1;
           }
         } else {
@@ -949,7 +1362,7 @@ static int8_t rule_prepare(char **text,
 
       pos += 7;
       nrblocks++;*/
-    } else if(tolower(current) == 'i' && tolower(next) == 'f') {
+    } else if(tolower(current) == 'i' && tolower(next) == 'f' && lexer_keyword_end((*text), *len, pos+2)) {
       nrtokens++;
       *bcsize += sizeof(struct vm_top_t);
 
@@ -960,18 +1373,29 @@ static int8_t rule_prepare(char **text,
       setval((*text)[tpos], 0); tpos++;
 
       do_test = 1;
+      cond_op = 0;
+      cond_active = 1;
       ctx = TIF;
       pos += 2;
       nrblocks++;
+      if(nrblocks < 32) {
+        else_seen &= ~(1U << nrblocks);
+      }
+      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out, (nrtokens == 1) ? 1 : 0);
+      outer_left = 0;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
-              pos+4 < *len &&
+              pos+5 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 's' &&
                 tolower(getval((*text)[pos+3])) == 'e' &&
                 tolower(getval((*text)[pos+4])) == 'i' &&
                 tolower(getval((*text)[pos+5])) == 'f'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+6)
             ) {
+      if(nrblocks < 32 && (else_seen & (1U << nrblocks)) != 0) {
+        logprintf_P(F("ERROR: 'elseif' is not allowed behind an 'else'"));
+        return -1;
+      }
       *bcsize += sizeof(struct vm_top_t);
       *bcsize += sizeof(struct vm_top_t);
 
@@ -984,9 +1408,18 @@ static int8_t rule_prepare(char **text,
       setval((*text)[tpos], 0); tpos++;
 
       do_test = 1;
+      cond_op = 0;
+      cond_active = 1;
 
       pos+=6;
-    } else if(tolower(current) == 'o' && tolower(next) == 'n') {
+      nrouter = lexer_outer_group((*text), *len, pos, &outer_in, &outer_out, 0);
+      outer_left = 0;
+    } else if(tolower(current) == 'o' && tolower(next) == 'n' && lexer_keyword_end((*text), *len, pos+2)) {
+      if(nrtokens > 0) {
+        /* The 'on' keyword can only start a rule, it is not a call */
+        logprintf_P(F("ERROR: 'on' is only allowed at the start of a rule"));
+        return -1;
+      }
       do_test = 0;
       nrtokens++;
       pos+=2;
@@ -996,8 +1429,8 @@ static int8_t rule_prepare(char **text,
       uint16_t s = pos;
       lexer_parse_string((*text), *len, &pos);
 
-      if(ctx == TCEVENT || ctx == TTHEN) {
-        logprintf_P(F("ERROR: nested 'on' block"));
+      if(!lexer_valid_name((*text), s, pos)) {
+        logprintf_P(F("ERROR: missing, invalid or too long (max 255) event name after 'on'"));
         return -1;
       }
 
@@ -1023,12 +1456,19 @@ static int8_t rule_prepare(char **text,
 #endif
       nrblocks++;
     } else if(tolower(current) == 'e' && tolower(next) == 'l' &&
-              pos+2 < *len &&
+              pos+3 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 's' &&
                 tolower(getval((*text)[pos+3])) == 'e'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
+      if(nrblocks < 32) {
+        if((else_seen & (1U << nrblocks)) != 0) {
+          logprintf_P(F("ERROR: only one 'else' is allowed in an 'if'"));
+          return -1;
+        }
+        else_seen |= (1U << nrblocks);
+      }
       nrtokens++;
       *bcsize += sizeof(struct vm_top_t);
 #ifdef DEBUG
@@ -1037,11 +1477,11 @@ static int8_t rule_prepare(char **text,
       pos+=4;
       setval((*text)[tpos], TELSE); tpos++;
     } else if(tolower(current) == 't' && tolower(next) == 'h' &&
-              pos+2 < *len &&
+              pos+3 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 'e' &&
                 tolower(getval((*text)[pos+3])) == 'n'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
       if(do_test == 1) {
         do_test = 0;
@@ -1049,23 +1489,30 @@ static int8_t rule_prepare(char **text,
 #ifdef DEBUG
         printf("[BC] OP_TEST: %lu\n", sizeof(struct vm_top_t));
 #endif
+      } else if(cond_active == 1 && cond_op == 1) {
+        *bcsize += sizeof(struct vm_top_t);
+#ifdef DEBUG
+        printf("[BC] OP_TEST: %lu\n", sizeof(struct vm_top_t));
+#endif
       }
+      cond_active = 0;
       nrtokens++;
       pos+=4;
       setval((*text)[tpos], TTHEN); tpos++;
       ctx = TTHEN;
     } else if(tolower(current) == 'e' && tolower(next) == 'n' &&
-              pos+1 < *len && tolower(getval((*text)[pos+2])) == 'd') {
+              pos+2 < *len && tolower(getval((*text)[pos+2])) == 'd' &&
+              lexer_keyword_end((*text), *len, pos+3)) {
       nrtokens++;
       pos+=3;
       nrblocks--;
       mmu_set_uint8(&(*text)[tpos], TEND); tpos++;
     } else if(tolower(current) == 'n' && tolower(next) == 'u' &&
-              pos+2 < *len &&
+              pos+3 < *len &&
               (
                 tolower(getval((*text)[pos+2])) == 'l' &&
                 tolower(getval((*text)[pos+3])) == 'l'
-              )
+              ) && lexer_keyword_end((*text), *len, pos+4)
             ) {
       nrtokens++;
       *heapsize += sizeof(struct vm_vnull_t);
@@ -1091,32 +1538,78 @@ static int8_t rule_prepare(char **text,
 
       setval((*text)[tpos], TCOMMA); tpos++;
       pos++;
+    } else if(current == '(' && nrouter > 0) {
+      /* The first parentheses behind the `if` */
+      nrouter--;
+      outer_left++;
+      pos++;
+    } else if(current == ')' && outer_left > 0 && (int32_t)pos >= outer_in && (int32_t)pos <= outer_out) {
+      pos++;
     } else if(current == '(') {
-      if((pos+2 < *len && getval((*text)[pos+2]) != ')') ||
-         (l_func_pos == pos)) {
+      if(nrhooks >= 0 && nrhooks < 32) {
+        if(func_token_nr > 0 && func_token_nr == nrtokens) {
+          call_mask |= (1UL << nrhooks);
+        } else {
+          call_mask &= ~(1UL << nrhooks);
+        }
+      }
+      /* The '(' of a call: only whitespace is allowed between the name and the parenthesis */
+      uint16_t fpos = l_func_pos;
+      if(fpos > 0) {
+        while(fpos < pos && isspace(getval((*text)[fpos]))) {
+          fpos++;
+        }
+      }
+      if((l_func_pos > 0 && fpos == pos) ||
+         (pos+2 < *len && getval((*text)[pos+2]) != ')' &&
+          lexer_const_group((*text), *len, pos) == 0)) {
         nrtokens++;
         setval((*text)[tpos], LPAREN); tpos++;
         l_lparen_pos = pos;
+        if(nrhooks >= 0 && nrhooks < 32) {
+          paren_mask |= (1UL << nrhooks);
+        }
       } else {
+        /*
+         * A group that is dropped may not be empty: only a call can have
+         * "()". Without this check "max(1 ())" and "(4 ())" lost the "()".
+         */
+        uint16_t k = pos+1;
+        while(k < *len && isspace(getval((*text)[k]))) {
+          k++;
+        }
+        if(k < *len && getval((*text)[k]) == ')') {
+          logprintf_P(F("ERROR: Empty parentheses (%d)"), pos);
+          return -1;
+        }
         l_lparen_pos = 0;
+        if(nrhooks >= 0 && nrhooks < 32) {
+          paren_mask &= ~(1UL << nrhooks);
+        }
       }
       nrhooks++;
       pos++;
     } else if(current == ')') {
-      if(l_lparen_pos > 0 && ((pos-l_lparen_pos) >= 2 || l_lparen_pos == l_func_pos)) {
+      /*
+       * The '(' of this ')' was written as token, unless it was dropped. Only the
+       * parentheses without content, "()", are not written as a pair.
+       */
+      uint8_t lparen_written = (l_lparen_pos > 0);
+      if(nrhooks > 0 && nrhooks <= 32) {
+        lparen_written = ((paren_mask >> (nrhooks-1)) & 1UL) != 0;
+      }
+      if(lparen_written && (l_lparen_pos == 0 || (pos-l_lparen_pos) >= 2 || l_lparen_pos == l_func_pos)) {
         nrtokens++;
         setval((*text)[tpos], RPAREN); tpos++;
       }
       nrhooks--;
       if(nrhooks < 0) {
-        /* LCOV_EXCL_START*/
         /* FIXME */
         if((*len - pos) > 5) {
           logprintf_P(F("ERROR: missing matching '(' at '%.5s...'"), &(*text)[pos]);
         } else {
           logprintf_P(F("ERROR: missing matching '(' at '%.5s'"), &(*text)[pos]);
         }
-        /* LCOV_EXCL_STOP*/
         return -1;
       }
       pos++;
@@ -1151,9 +1644,16 @@ static int8_t rule_prepare(char **text,
           break;
         }
       }
+      /* Names are stored in a varstack entry, which has a one byte length */
+      if(b > UINT8_MAX) {
+        logprintf_P(F("ERROR: a name can be at most %d characters long"), UINT8_MAX);
+        return -1;
+      }
       char *cpy = (char *)MALLOC(b+1);
       if(cpy == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY;
+        /* LCOV_EXCL_STOP*/
       }
       memset(cpy, 0, b+1);
       for(a=0;a<b;a++) {
@@ -1161,6 +1661,21 @@ static int8_t rule_prepare(char **text,
       }
 
       if((len1 = is_function((*text), &pos, b)) > -1) {
+        /*
+         * A function name without arguments, as in "$a = round;", would be
+         * counted as a call below but is not one.
+         */
+        {
+          uint16_t q = pos + b;
+          while(q < *len && isspace(getval((*text)[q]))) {
+            q++;
+          }
+          if(q >= *len || getval((*text)[q]) != '(') {
+            logprintf_P(F("ERROR: Function '%s' needs parentheses"), cpy);
+            FREE(cpy);
+            return -1;
+          }
+        }
         *heapsize += sizeof(struct vm_vnull_t);
         *bcsize += sizeof(struct vm_top_t);
         *bcsize += sizeof(struct vm_top_t);
@@ -1182,10 +1697,22 @@ static int8_t rule_prepare(char **text,
           do_clear = 1;
         }
         l_func_pos = pos+b;
+        func_token_nr = nrtokens;
         pos += b;
       } else if((len1 = is_operator((*text), &pos, b)) > -1) {
         nrtokens++;
-        do_test = 0;
+        if(nrhooks < 0 || nrhooks >= 32 || (call_mask & ((1UL << nrhooks) - 1)) == 0) {
+          do_test = 0;
+        }
+        if(cond_active == 1 && nrhooks == 0) {
+          if(rule_operators[len1].opcode >= OP_SUB && rule_operators[len1].opcode <= OP_MOD) {
+            if(cond_op == 0) {
+              cond_op = 1;
+            }
+          } else {
+            cond_op = 2;
+          }
+        }
         *bcsize += sizeof(struct vm_top_t);
         *heapsize += sizeof(struct vm_vnull_t);
 
@@ -1271,6 +1798,15 @@ static int8_t rule_prepare(char **text,
             } else if(ctx == TASSIGN || ctx == TSEMICOLON) {
               do_clear = 0;
               *bcsize += sizeof(struct vm_top_t);
+              if(ctx == TASSIGN) {
+                /*
+                 * A variable that is read on the right hand side of an
+                 * assignment is loaded into its own heap slot, even when
+                 * the variable was seen before. Without this "$a = $a" in
+                 * a rule that already used $a overran the heap.
+                 */
+                *heapsize += sizeof(struct vm_vnull_t);
+              }
 
 #ifdef DEBUG
               printf("[BC] OP_SETVAL: %lu\n", sizeof(struct vm_top_t));
@@ -1286,9 +1822,11 @@ static int8_t rule_prepare(char **text,
 
             } else if(ctx == TCEVENT) {
 #ifdef DEBUG
+              /* LCOV_EXCL_START*/
               printf("[BC] OP_SETVAL: %lu\n", sizeof(struct vm_top_t));
 #endif
               *bcsize += sizeof(struct vm_top_t);
+              /* LCOV_EXCL_STOP*/
             }
           }
           if(ctx == TFUNCTION || ctx == TEVENT) {
@@ -1309,12 +1847,35 @@ static int8_t rule_prepare(char **text,
         tpos += len1;
         pos += len1;
       } else if(rule_options.is_event_cb != NULL && (len1 = rule_options.is_event_cb(cpy, b)) > -1) {
-        do_test = 0;
+        /*
+         * Like an operator: the event as argument of a function in front of
+         * which no operator was seen, "if max(foo($a)) then", leaves the
+         * test of the result of that function.
+         */
+        if(nrhooks < 0 || nrhooks >= 32 || (call_mask & ((1UL << nrhooks) - 1)) == 0) {
+          do_test = 0;
+        }
         nrtokens++;
+        /*
+         * The first characters that are not whitespace behind the name: "sub( )"
+         * has no arguments either.
+         */
         char start = 0, end = 0;
-        if(pos+b+1 < *len) {
-          start = getval((*text)[(pos)+b]);
-          end = getval((*text)[(pos)+b+1]);
+        {
+          uint16_t k = pos+b;
+          while(k < *len && isspace(getval((*text)[k]))) {
+            k++;
+          }
+          if(k < *len) {
+            start = getval((*text)[k]);
+            k++;
+            while(k < *len && isspace(getval((*text)[k]))) {
+              k++;
+            }
+            if(k < *len) {
+              end = getval((*text)[k]);
+            }
+          }
         }
 
         if(pos < *len) {
@@ -1323,9 +1884,20 @@ static int8_t rule_prepare(char **text,
         int16_t s = pos;
         lexer_parse_string((*text), *len, &pos);
 
+        if(!lexer_valid_name((*text), s, pos)) {
+          logprintf_P(F("ERROR: invalid event name"));
+          FREE(cpy);
+          return -1;
+        }
+
         {
           uint16_t len = pos - s;
 
+          if(tpos >= s) {
+            logprintf_P(F("ERROR: Missing whitespace in front of '%.5s'"), &(*text)[s]);
+            FREE(cpy);
+            return -1;
+          }
           setval((*text)[tpos], TEVENT); tpos++;
           uint16_t a = 0;
           for(a=0;a<len;a++) {
@@ -1336,6 +1908,7 @@ static int8_t rule_prepare(char **text,
             *memsize += len+1;
           }
           l_func_pos = pos;
+          func_token_nr = nrtokens;
           tpos += len;
         }
 
@@ -1371,10 +1944,8 @@ static int8_t rule_prepare(char **text,
 
     if(nrblocks == 0) {
       if(nrhooks > 0) {
-        /* LCOV_EXCL_START*/
         /* FIXME */
         logprintf_P(F("ERROR: missing matching ')'"), &(*text)[pos]);
-        /* LCOV_EXCL_STOP*/
         return -1;
       }
 
@@ -1403,11 +1974,9 @@ static int8_t rule_prepare(char **text,
   }
 
   if(nrhooks > 0) {
-    /* LCOV_EXCL_START*/
     /* FIXME */
     logprintf_P(F("ERROR: missing matching ')'"), &(*text)[pos]);
     return -1;
-    /* LCOV_EXCL_STOP*/
   }
 
   *bcsize += sizeof(struct vm_top_t);
@@ -1419,11 +1988,65 @@ static int8_t rule_prepare(char **text,
   return 0;
 }
 
+/*
+ * Reference counting of strings. A string that is returned by a function or
+ * read from a variable is referenced by every stack entry and every heap slot
+ * that points to it. The string is released when the last reference is
+ * dropped, so a string that is still needed can't be recycled by the next
+ * function call, as in concat(concat('x', 1), concat('y', 2)).
+ */
+static void varstack_ref_at(uint16_t pos) {
+  /*
+   * The position comes from a pointer that was made from the variable stack,
+   * so this does not happen. It protects against a wrong pointer in the
+   * bytecode.
+   */
+  /* LCOV_EXCL_START*/
+  if(varstack == NULL || (uint32_t)pos + sizeof(struct vm_vchar_t) > getval(varstack->nrbytes)) {
+    return;
+  }
+  /* LCOV_EXCL_STOP*/
+  struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[pos];
+  if(gettype(varstack->buffer[pos]) == VCHAR && getval(node->fixed) == 0 && getval(node->ref) < 255) {
+    setval(node->ref, getval(node->ref)+1);
+  }
+}
+
+static void varstack_unref_at(uint16_t pos) {
+  /*
+   * The position comes from a pointer that was made from the variable stack,
+   * so this does not happen. It protects against a wrong pointer in the
+   * bytecode.
+   */
+  /* LCOV_EXCL_START*/
+  if(varstack == NULL || (uint32_t)pos + sizeof(struct vm_vchar_t) > getval(varstack->nrbytes)) {
+    return;
+  }
+  /* LCOV_EXCL_STOP*/
+  struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[pos];
+  if(gettype(varstack->buffer[pos]) == VCHAR && getval(node->fixed) == 0 && getval(node->ref) > 0) {
+    setval(node->ref, getval(node->ref)-1);
+    if(getval(node->ref) == 0) {
+#if defined(DEBUG) || defined(COVERALLS)
+      memused -= getval(node->len)+1;
+#endif
+      FREE(node->value);
+      node->value = NULL;
+      setval(node->len, 0);
+    }
+  }
+}
+
 static uint32_t vm_stack_push(uint16_t pos, unsigned char *in) {
   uint8_t type = 0, i = 0;
   uint16_t size = 0, ret = 0;
 
   ret = getval(stack->nrbytes);
+
+  if((uint32_t)ret + rule_max_var_bytes() > stack_capacity) {
+    stack_overflow = 1;
+    return ret;
+  }
 
   type = gettype(in[0]);
 
@@ -1439,9 +2062,14 @@ static uint32_t vm_stack_push(uint16_t pos, unsigned char *in) {
     struct vm_vptr_t *value = (struct vm_vptr_t *)&stack->buffer[ret];
     setval(value->type, VPTR);
     setval(value->value, pos/sizeof(struct vm_top_t));
+    varstack_ref_at(pos);
   } else {
     for(i=0;i<4;i++) {
       setval(stack->buffer[ret+i], getval(in[i]));
+    }
+    if(type == VPTR) {
+      /* The result of a call that is kept in a heap slot. */
+      varstack_ref_at(getval(((struct vm_vptr_t *)in)->value)*sizeof(struct vm_top_t));
     }
   }
 
@@ -1456,6 +2084,10 @@ static uint16_t vm_stack_del(uint16_t idx) {
 
   uint16_t ret = rule_max_var_bytes(), i = 0;
   uint16_t nrbytes = getval(stack->nrbytes);
+  if(getval(stack->buffer[idx]) == VPTR) {
+    struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[idx];
+    varstack_unref_at(getval(node->value)*sizeof(struct vm_top_t));
+  }
   for(i=0;i<nrbytes-idx-ret;i++) {
     setval(stack->buffer[idx+i], getval(stack->buffer[idx+ret+i]));
   }
@@ -1468,6 +2100,65 @@ static uint16_t vm_stack_del(uint16_t idx) {
   return ret;
 }
 
+/*
+ * Empty the stack and drop the references of the strings on it.
+ */
+static void vm_stack_clear(void) {
+  uint16_t size = getval(stack->nrbytes);
+  for(uint16_t i=4;i<size;i+=rule_max_var_bytes()) {
+    if(getval(stack->buffer[i]) == VPTR) {
+      struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[i];
+      varstack_unref_at(getval(node->value)*sizeof(struct vm_top_t));
+    }
+  }
+  memset(stack->buffer, 0, getval(stack->bufsize));
+  setval(stack->nrbytes, 4);
+}
+
+/*
+ * A heap slot that holds the string result of a call references that string
+ * until the slot is overwritten. The new string is referenced first, because
+ * it can be the string the slot already points to.
+ */
+static void vm_heap_setptr(struct vm_vptr_t *slot, uint16_t value) {
+  uint8_t oldtype = gettype(slot->type);
+  uint16_t oldvalue = getval(slot->value);
+  varstack_ref_at(value*sizeof(struct vm_top_t));
+  if(oldtype == VPTR) {
+    varstack_unref_at(oldvalue*sizeof(struct vm_top_t));
+  }
+  setval(slot->type, VPTR);
+  setval(slot->value, value);
+}
+
+/*
+ * Drop the strings the heap slots of a rule that is done still reference.
+ */
+static void vm_heap_release(struct rules_t *obj) {
+  uint16_t size = getval(obj->heap->nrbytes);
+  for(uint16_t i=4;i<size;i+=rule_max_var_bytes()) {
+    if(gettype(obj->heap->buffer[i]) == VPTR) {
+      struct vm_vptr_t *slot = (struct vm_vptr_t *)&obj->heap->buffer[i];
+      varstack_unref_at(getval(slot->value)*sizeof(struct vm_top_t));
+      setval(slot->type, VNULL);
+      setval(slot->value, 0);
+    }
+  }
+}
+
+/*
+ * A heap slot is reused for the result of other operations. Drop the string it
+ * references before that value is overwritten.
+ */
+static void vm_heap_drop(struct rules_t *obj, uint16_t a) {
+  if(gettype(obj->heap->buffer[a]) == VPTR) {
+    struct vm_vptr_t *slot = (struct vm_vptr_t *)&obj->heap->buffer[a];
+    varstack_unref_at(getval(slot->value)*sizeof(struct vm_top_t));
+    setval(slot->type, VNULL);
+    setval(slot->value, 0);
+  }
+}
+
 static int16_t vm_val_pos(int16_t pos) {
   if(pos < 0) {
     return (((pos*-1)-1)*rule_max_var_bytes())+4;
@@ -1477,6 +2168,19 @@ static int16_t vm_val_pos(int16_t pos) {
     return ((pos-1)*rule_max_var_bytes())+4;
   }
 }
+
+/*
+ * The offset of a value in the heap is a number of bytes, not a slot number.
+ * It was passed as an int8_t, so from the 32nd heap slot on (offset 128) the
+ * offset wrapped around to a negative number and the slot number came out
+ * positive: a constant then looked like the result of a math operation, and
+ * the bytecode of the rule was wrong ("FATAL: Internal error in rule_run_impl"
+ * for a sum of 31 different numbers, or a rotation that never ended).
+ *
+ * The slot number is stored in one byte of the bytecode: slot -128 is the
+ * last one that can be addressed.
+ */
+#define VM_HEAP_SLOT_MIN INT8_MIN
 
 static int32_t vm_val_posr(int16_t pos) {
   return ((pos-4)/rule_max_var_bytes()*-1)-1;
@@ -1501,7 +2205,9 @@ uint8_t rules_type(int8_t pos) {
 void rules_pushnil(void) {
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vnull_t *node = (struct vm_vnull_t *)val;
@@ -1514,7 +2220,9 @@ void rules_pushnil(void) {
 void rules_pushinteger(int nr) {
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vinteger_t *node = (struct vm_vinteger_t *)val;
@@ -1534,7 +2242,9 @@ void rules_pushfloat(float nr) {
 
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vfloat_t *node = (struct vm_vfloat_t *)val;
@@ -1554,7 +2264,9 @@ void rules_pushstring(char *str) {
 
   unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
   if(val == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   memset(val, 0, rule_max_var_bytes());
   struct vm_vptr_t *node = (struct vm_vptr_t *)val;
@@ -1566,8 +2278,40 @@ void rules_pushstring(char *str) {
   FREE(val);
 }
 
+/*
+ * The host usually passes the pointer it got from rules_tostring(), which is
+ * the string of the entry itself. Comparing pointers is much cheaper than
+ * comparing the contents of every entry.
+ */
+static int32_t varstack_find_ptr(const char *str) {
+  uint32_t a = varstack->nrbytes;
+  for(uint32_t i=0;i<a;i++) {
+    if(gettype(varstack->buffer[i]) == VCHAR) {
+      struct vm_vchar_t *old = (struct vm_vchar_t *)&varstack->buffer[i];
+      if(old->value == str) {
+        return i;
+      }
+      i += sizeof(struct vm_vchar_t)-1;
+    }
+  }
+  return -1;
+}
+
+static int32_t varstack_find_str(const char *str) {
+  int32_t c = varstack_find_ptr(str);
+  if(c == -1) {
+    /* A copy of the string, so compare the contents. */
+    c = varstack_find((char **)&str, 0, strlen(str));
+  }
+  return c;
+}
+
 void rules_ref(const char *str) {
-  int32_t c = varstack_find((char **)&str, 0, strlen(str));
+  /* rules_tostring() returns NULL when the stack doesn't hold a string */
+  if(str == NULL || varstack == NULL) {
+    return;
+  }
+  int32_t c = varstack_find_str(str);
   if(c == -1) {
     return;
   }
@@ -1579,13 +2323,16 @@ void rules_ref(const char *str) {
 }
 
 void rules_unref(const char *str) {
-  int32_t c = varstack_find((char **)&str, 0, strlen(str));
+  if(str == NULL || varstack == NULL) {
+    return;
+  }
+  int32_t c = varstack_find_str(str);
   if(c == -1) {
     return;
   }
 
   struct vm_vchar_t *node = (struct vm_vchar_t *)&varstack->buffer[c];
-  if(getval(node->fixed) == 0) {
+  if(getval(node->fixed) == 0 && getval(node->ref) > 0) {
     setval(node->ref, getval(node->ref)-1);
     if(getval(node->ref) == 0) {
       FREE(node->value);
@@ -1631,8 +2378,8 @@ int rules_tointeger(int8_t pos) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
       }
 
       return val;
@@ -1683,7 +2430,21 @@ static uint16_t bc_parent(struct rules_t *obj, uint8_t type, int16_t a, int16_t 
 
   size = ret+sizeof(struct vm_top_t);
 
-  assert(size <= getval(obj->bc.bufsize));
+  if(size > getval(obj->bc.bufsize)) {
+    /* LCOV_EXCL_START*/
+    logprintf_P(F("FATAL #%d: bytecode larger than predicted"), __LINE__);
+#if defined(DEBUG) || defined(COVERALLS)
+    assert(size <= getval(obj->bc.bufsize));
+#endif
+    bc_overflow = 1;
+    /*
+     * The callers use the position that is returned to change the opcode
+     * afterwards. Return a position that lies inside the buffer, the rule is
+     * refused when the parser is done with it.
+     */
+    return 0;
+    /* LCOV_EXCL_STOP*/
+  }
   struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[ret];
   // The high byte of a variable index is data, not a negative heap offset.
   // Only OP_SETVAL.b is ambiguous; its c field is otherwise unused here.
@@ -1756,7 +2517,9 @@ static int32_t vm_heap_push(struct rules_t *obj, uint8_t type, char **text, uint
       setval((*text)[start+1+len], 0);
       char *cpy = (char *)MALLOC(len+1);
       if(cpy == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY;
+        /* LCOV_EXCL_STOP*/
       }
       memset(cpy, 0, len+1);
       for(uint16_t x=0;x<len;x++) {
@@ -1893,8 +2656,15 @@ static int32_t vm_heap_push(struct rules_t *obj, uint8_t type, char **text, uint
       if(forced == 0) {
         for(i=4;i<ret;i+=rule_max_var_bytes()) {
           if(gettype(obj->heap->buffer[i]) == VNULL) {
+            /*
+             * A literal NULL (start 1) reuses a slot of group 1 and a
+             * temporary (start 0) a slot of group 0. Only literals are pushed
+             * without being forced, so no test or rule gets to the second one.
+             */
             if((start == 1 && get_group(obj->heap->buffer[i]) > 0) ||
-               (start == 0 && get_group(obj->heap->buffer[i])) == 0) {
+               /* LCOV_EXCL_START*/
+               (start == 0 && get_group(obj->heap->buffer[i]) == 0)) {
+               /* LCOV_EXCL_STOP*/
               return i;
             }
           }
@@ -1993,16 +2763,29 @@ static int32_t bc_whatfirst(char **text, uint16_t pos, uint8_t token) {
   pos--;
   nrhooks = 0;
   last_paren = has_paren;
-  while(1) {
+  /*
+   * Walking back is only done to find the group that encloses the token, so it
+   * is only needed when a group was seen. Without one the walk always ran down
+   * to the first token for nothing, and every lexer_peek() of that walk starts
+   * at the first token again.
+   */
+  while(has_paren > 0) {
     /* LCOV_EXCL_START*/
     if(lexer_peek(text, pos, &type, &start, &len) < 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
       break;
     }
     /* LCOV_EXCL_STOP*/
+    /*
+     * The first token is an 'if' or an 'on' and the parentheses are balanced,
+     * so the matching '(' is found before this. It stops pos from running
+     * below zero.
+     */
+    /* LCOV_EXCL_START*/
     if(pos == 0) {
       break;
     }
+    /* LCOV_EXCL_STOP*/
     if(type == LPAREN) {
       nrhooks--;
     }
@@ -2028,9 +2811,9 @@ static int32_t bc_whatfirst(char **text, uint16_t pos, uint8_t token) {
   return has_paren;
 }
 
-static void bc_assign_slots(struct rules_t *obj) {
+static int8_t bc_assign_slots(struct rules_t *obj) {
   int32_t a = 0, c = 0;
-  uint16_t start = 0, end = 0, tmp = 0;
+  uint16_t start = 0, end = 0;
   uint8_t vars = 0, min = 0, max = 0, changed = 0;
 
   while(1) {
@@ -2045,7 +2828,7 @@ static void bc_assign_slots(struct rules_t *obj) {
 
     for(a=end;a<getval(obj->bc.nrbytes);a = bc_next(obj, a)) {
       if(a == -1) {
-        return;
+        return 0;
       }
       struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[a];
       if(max == 0) {
@@ -2065,11 +2848,6 @@ static void bc_assign_slots(struct rules_t *obj) {
            !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(node->c) == 1)
           ) {
           max = MAX(max, (int8_t)getval(node->a));
-        }
-        if(tmp > 0 && gettype(obj->bc.buffer[a]) == OP_SETVAL &&
-           gettype(obj->bc.buffer[tmp]) == OP_CLEAR && bc_before(a) >= 0) {
-          end = bc_before(a);
-          break;
         }
         // OP_SETVAL.a is an unsigned global-variable destination, not a signed
         // temporary/heap reference. A high destination (128..254) must not
@@ -2096,103 +2874,158 @@ static void bc_assign_slots(struct rules_t *obj) {
           break;
         }
       }
-      tmp = a;
     }
-    tmp = bc_next(obj, end);
 
     vars = max*2;
     min = vars;
 
     /*
-     * Calculate minimum amount of
-     * NULL slots to store temporary
-     * variables
+     * Number the temporary results of this statement.
+     *
+     * Every operation that produces a result (a variable load, a math
+     * operation, a call that returns a value) carries the number of its
+     * position. They are handed a slot one by one, in the order of the
+     * operations: a result takes the lowest slot that no earlier result still
+     * needs, and the operations that read it get the same number. The numbers
+     * of the slots count down from vars; they are higher than every number of a
+     * position, so a number that is renamed can never be mistaken for a number
+     * that is not renamed yet.
+     *
+     * A slot is still needed behind an operation when
+     * - a later operation reads it, or
+     * - it holds a result that can be a string, and it was pushed as an argument
+     *   and no call has taken the arguments yet. A call takes everything that
+     *   was pushed, and its result can use the slot of an argument. The result
+     *   of a math operation is a number: a push copies it, so it is free again.
+     *
+     * The slot of an operand that is read for the last time by an operation is
+     * free for the result of that operation. An OP_TEST reads the first slot of
+     * the statement in front of it, so it is numbered like a result of its own.
+     * The order of the operations does not matter for the outcome, only the
+     * order in which results are made and read.
+     *
+     * min is the lowest number that is in use.
      */
+    if(max > 63) {
+      logprintf_P(F("ERROR: Expression too complex (%d)"), max);
+      return -1;
+    }
     for(a=start;a<=end;a = bc_next(obj, a)) {
+      /*
+       * 'end' is an operation of this statement, so the operations up to it
+       * are all valid. This stops a wrong operation in the bytecode from
+       * becoming an index.
+       */
+      /* LCOV_EXCL_START*/
       if(a == -1) {
         break;
       }
+      /* LCOV_EXCL_STOP*/
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
-
       int16_t d = (int8_t)getval(x->a);
-      if(!is_op_and_math(gettype(obj->bc.buffer[a])) &&
-         gettype(obj->bc.buffer[a]) != OP_GETVAL &&
-         gettype(obj->bc.buffer[a]) != OP_CLEAR &&
-         (gettype(obj->bc.buffer[a]) == OP_PUSH && (d < 0 || d >= min))) {
-        continue;
-      }
-      if(gettype(obj->bc.buffer[a]) == OP_CALL && getval(x->a) == 0) {
-        continue;
-      }
-      if(gettype(obj->bc.buffer[a]) == OP_SETVAL) {
+
+      if(!(gettype(x->type) == OP_GETVAL || is_op_and_math(gettype(x->type)) ||
+           ((gettype(x->type) == OP_CALL || gettype(x->type) == OP_TEST) && d > 0))) {
         continue;
       }
 
-      int32_t e = bc_before(a);
-      struct vm_top_t *z = NULL;
-      if(e >= 0) {
-        z = (struct vm_top_t *)&obj->bc.buffer[e];
-      }
-
-      if(z != NULL && gettype(x->type) == OP_CALL &&
-         gettype(z->type) == OP_PUSH &&
-         (int8_t)getval(z->a) >= min) {
-      } else if(gettype(x->type) != OP_GETVAL &&
-         (((int8_t)getval(x->b) >= vars || (int8_t)getval(x->c) >= vars))) {
-        vars = MAX((int8_t)getval(x->c), (int8_t)getval(x->b));
-      } else {
-        vars--;
-      }
-      min = MIN(vars, min);
-
-      if(gettype(obj->bc.buffer[a]) != OP_SETVAL &&
-         gettype(obj->bc.buffer[a]) != OP_CLEAR &&
-         !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(x->c) == 1)) {
-        setval(x->a, vars);
-      }
-
-      for(c=a;c<=end;c = bc_next(obj, c)) {
-        if(c == -1) {
-          break;
-        }
-        if(a == c) {
-          continue;
-        }
-        struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[c];
-        if(
-           gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-           gettype(obj->bc.buffer[c]) != OP_SETVAL &&
-           !(gettype(obj->bc.buffer[c]) == OP_PUSH && getval(z->c) == 1)) {
-          if((int8_t)getval(z->a) == d) {
-            setval(z->a, vars);
+      uint8_t s = 0;
+      int8_t n = 0;
+      int32_t k = 0, q = 0;
+      uint8_t busy = 1;
+      while(busy == 1) {
+        n = (int8_t)(vars - s);
+        busy = 0;
+        for(k=bc_next(obj, a);busy == 0 && k != -1 && k<=end;k = bc_next(obj, k)) {
+          struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
+          if(is_op_and_math(gettype(y->type))) {
+            busy = ((int8_t)getval(y->b) == n || (int8_t)getval(y->c) == n);
+          } else if(gettype(y->type) == OP_SETVAL) {
+            busy = ((int8_t)getval(y->b) == n);
+          } else if(gettype(y->type) == OP_PUSH && getval(y->c) == 0) {
+            busy = ((int8_t)getval(y->a) == n);
           }
         }
-        if(gettype(obj->bc.buffer[c]) != OP_GETVAL &&
-           gettype(obj->bc.buffer[c]) != OP_CALL &&
-           gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-           gettype(obj->bc.buffer[c]) != OP_PUSH) {
-          if((int8_t)getval(z->b) == d) {
-            setval(z->b, vars);
-          }
-          if((int8_t)getval(z->c) == d) {
-            if((int8_t)getval(z->b) == vars) {
-              if((int8_t)getval(z->a) == vars) {
-                if(gettype(obj->bc.buffer[c]) != OP_CLEAR &&
-                   gettype(obj->bc.buffer[c]) != OP_SETVAL &&
-                   !(gettype(obj->bc.buffer[c]) == OP_PUSH && getval(z->c) == 1)) {
-                  setval(z->a, vars-1);
-                }
-              }
-              vars--;
-              min = MIN(vars, min);
-              if(gettype(obj->bc.buffer[a]) != OP_CLEAR &&
-                 gettype(obj->bc.buffer[a]) != OP_SETVAL &&
-                 !(gettype(obj->bc.buffer[a]) == OP_PUSH && getval(z->c) == 1)) {
-                setval(x->a, vars);
+        for(k=start;busy == 0 && k<a;k = bc_next(obj, k)) {
+          struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
+          if(gettype(y->type) == OP_PUSH && getval(y->c) == 0 && (int8_t)getval(y->a) == n) {
+            busy = 1;
+            for(q=bc_next(obj, k);q != -1 && q<=a;q = bc_next(obj, q)) {
+              if(gettype(obj->bc.buffer[q]) == OP_CALL) {
+                busy = 0;
+                break;
               }
             }
-            setval(z->c, vars);
+            /*
+             * The result of a math operation is a number, and a push copies a
+             * number to the stack: its slot is free behind the push. The other
+             * results can be a string, and a pushed string points to its slot
+             * until a call has taken it. The result in the slot is the last one
+             * that was made in front of the push.
+             */
+            for(q=bc_before(k);busy == 1 && q != -1 && q>=start;q = bc_before(q)) {
+              struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[q];
+              if((gettype(z->type) == OP_GETVAL || is_op_and_math(gettype(z->type)) ||
+                  ((gettype(z->type) == OP_CALL || gettype(z->type) == OP_TEST) && (int8_t)getval(z->a) > 0)) &&
+                 (int8_t)getval(z->a) == n) {
+                if(is_op_and_math(gettype(z->type))) {
+                  busy = 0;
+                }
+                break;
+              }
+            }
+          }
+        }
+        if(busy == 1) {
+          s++;
+          /* the numbers of the slots must stay above the numbers of the positions */
+          if(vars - s <= max) {
+            /* LCOV_EXCL_START*/
+            logprintf_P(F("ERROR: Expression too complex (%d temporary results)"), s);
+            return -1;
+            /* LCOV_EXCL_STOP*/
+          }
+        }
+      }
+
+      setval(x->a, n);
+      min = MIN(min, (uint8_t)n);
+
+      /*
+       * Rename the operations that read this result, up to the next
+       * operation that makes a result with the same number of position.
+       */
+      for(k=bc_next(obj, a);k != -1 && k<=end;k = bc_next(obj, k)) {
+        struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[k];
+        uint8_t type = gettype(y->type);
+        if(type == OP_GETVAL || is_op_and_math(type) ||
+           ((type == OP_CALL || type == OP_TEST) && (int8_t)getval(y->a) > 0)) {
+          /*
+           * Every result of a statement has its own number of position, so
+           * no test, rule or random expression gets here. It keeps a repeated
+           * number from renaming the readers of the next result.
+           */
+          /* LCOV_EXCL_START*/
+          if((int8_t)getval(y->a) == d) {
+            break;
+          }
+          /* LCOV_EXCL_STOP*/
+        }
+        if(is_op_and_math(type)) {
+          if((int8_t)getval(y->b) == d) {
+            setval(y->b, n);
+          }
+          if((int8_t)getval(y->c) == d) {
+            setval(y->c, n);
+          }
+        } else if(type == OP_SETVAL) {
+          if((int8_t)getval(y->b) == d) {
+            setval(y->b, n);
+          }
+        } else if(type == OP_PUSH && getval(y->c) == 0) {
+          if((int8_t)getval(y->a) == d) {
+            setval(y->a, n);
           }
         }
       }
@@ -2204,19 +3037,29 @@ static void bc_assign_slots(struct rules_t *obj) {
     uint8_t offset = 0, first = 1;
     int32_t e = 0;
     for(a=start;a<=end;a = bc_next(obj, a)) {
+      /*
+       * 'end' is an operation of this statement, so the operations up to it
+       * are all valid. This stops a wrong operation in the bytecode from
+       * becoming an index.
+       */
+      /* LCOV_EXCL_START*/
       if(a == -1) {
         break;
       }
+      /* LCOV_EXCL_STOP*/
 
       struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[a];
 
       int16_t d = (int8_t)getval(x->a);
 
-      tmp = bc_next(obj, a);
-
+      /*
+       * A pushed string is a number in the variable stack, not a temporary
+       * result: it must not reserve a heap slot (it was reserved, and never
+       * used, when its number was in the range of the temporaries).
+       */
       if(!is_op_and_math(gettype(obj->bc.buffer[a])) &&
          gettype(obj->bc.buffer[a]) != OP_GETVAL &&
-         (gettype(obj->bc.buffer[a]) == OP_PUSH && d < 0)) {
+         (gettype(obj->bc.buffer[a]) == OP_PUSH && (d < 0 || getval(x->c) == 1))) {
         continue;
       }
       if(a == end && gettype(obj->bc.buffer[a]) == OP_SETVAL) {
@@ -2228,11 +3071,30 @@ static void bc_assign_slots(struct rules_t *obj) {
       if(gettype(obj->bc.buffer[a]) == OP_CALL && getval(x->a) == 0) {
         continue;
       }
-      if(d >= min) {
-        if(tmp > 0 && gettype(obj->bc.buffer[a]) == OP_CALL &&
-           gettype(obj->bc.buffer[tmp]) != OP_CLEAR) {
-          offset++;
-        } else if(gettype(obj->bc.buffer[a]) != OP_PUSH) {
+      if(d >= min && gettype(obj->bc.buffer[a]) == OP_TEST && (c = bc_before(a)) >= 0 &&
+         (gettype(obj->bc.buffer[c]) == OP_GETVAL || gettype(obj->bc.buffer[c]) == OP_CALL ||
+          is_op_and_math(gettype(obj->bc.buffer[c]))) &&
+         (int8_t)getval(((struct vm_top_t *)&obj->bc.buffer[c])->a) < 0) {
+        /*
+         * An OP_TEST reads the result of the operation in front of it. That
+         * operation can have been moved to another slot, to keep the NULL
+         * literal that it reads intact: "if 1 == 1 then if NULL + 1 then".
+         */
+        setval(x->a, getval(((struct vm_top_t *)&obj->bc.buffer[c])->a));
+      } else if(d >= min) {
+        if(gettype(obj->bc.buffer[a]) == OP_CALL) {
+          /*
+           * The result of a call has its own number, and shares the slot of an
+           * argument only when that argument is not read anymore. No slot has
+           * to be skipped for it.
+           */
+        } else if(gettype(obj->bc.buffer[a]) != OP_PUSH && gettype(obj->bc.buffer[a]) != OP_TEST) {
+          /*
+           * An OP_TEST has no b and c operand (both 0). Reading them as heap
+           * slots hit the first slot of the heap, and reserved an extra slot
+           * (and overran the predicted heap) when that slot was a NULL
+           * literal: "if $a then $a = NULL; end".
+           */
           int16_t b = vm_val_pos((int8_t)getval(x->b));
           int16_t c = vm_val_pos((int8_t)getval(x->c));
 
@@ -2250,11 +3112,20 @@ static void bc_assign_slots(struct rules_t *obj) {
         }
         first = 0, changed = 0;
         e = vm_val_posr(e);
+        if(e < VM_HEAP_SLOT_MIN) {
+          /* LCOV_EXCL_START*/
+          logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+          return -1;
+          /* LCOV_EXCL_STOP*/
+        }
 
         for(c=start;c<=end;c = bc_next(obj, c)) {
+          /* 'end' is an operation of this statement, see the loops above */
+          /* LCOV_EXCL_START*/
           if(c == -1) {
             break;
           }
+          /* LCOV_EXCL_STOP*/
           struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[c];
           if(gettype(obj->bc.buffer[c]) != OP_SETVAL &&
              gettype(obj->bc.buffer[c]) != OP_CLEAR &&
@@ -2291,6 +3162,8 @@ static void bc_assign_slots(struct rules_t *obj) {
     }
     end = bc_next(obj, end);
   }
+
+  return 0;
 }
 
 static int16_t bc_find_math_dep(struct rules_t *obj, uint16_t start, uint16_t a) {
@@ -2305,7 +3178,108 @@ static int16_t bc_find_math_dep(struct rules_t *obj, uint16_t start, uint16_t a)
   return pos;
 }
 
-static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
+/*
+ * bc_math_move_closest swaps the type and operands of two neighbouring operations
+ * and renames the temporary values that refer to them. That is only possible for
+ * operations that produce a plain value: math operations and OP_GETVAL. The
+ * arguments of a function call (OP_PUSH) and the call itself (OP_CALL) have a
+ * different meaning of the 'a' operand, so they are a barrier: an operation can
+ * not be moved over them. Swapping them corrupted the bytecode, e.g. for
+ * "(2 + 4) ^ max($a, 3) ^ 1".
+ */
+static uint8_t bc_math_movable(uint8_t type) {
+  return is_op_and_math(type) || type == OP_GETVAL;
+}
+
+/*
+ * The temporary values xA and yA of two swapped operations change place: rename
+ * all the references to them. A reference is an operand of a math operation or
+ * the value that is pushed as argument of a function (OP_PUSH with c == 0).
+ * The c operand of the other push is a flag, so it can not be renamed.
+ */
+static void bc_math_rename(struct rules_t *obj, int16_t limit, int8_t xA, int8_t yA) {
+  int32_t pos = limit;
+  while(pos != -1) {
+    struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[pos];
+
+    if(gettype(z->type) == OP_PUSH) {
+      if(getval(z->c) == 0) {
+        if((int8_t)getval(z->a) == xA) {
+          /*
+           * An operation is followed by the push of its result, and a push can
+           * not be moved, so only the result of the second operation is pushed
+           * (see the case below). The swap is kept symmetrical.
+           */
+          /* LCOV_EXCL_START*/
+          setval(z->a, yA);
+          /* LCOV_EXCL_STOP*/
+        } else if((int8_t)getval(z->a) == yA) {
+          setval(z->a, xA);
+        }
+      }
+    } else if(gettype(z->type) != OP_GETVAL && gettype(z->type) != OP_CALL) {
+      if(getval(z->c) == xA) {
+        setval(z->c, yA);
+      } else if(getval(z->c) == yA) {
+        setval(z->c, xA);
+      }
+      if(getval(z->b) == xA) {
+        setval(z->b, yA);
+      } else if(getval(z->b) == yA) {
+        setval(z->b, xA);
+      }
+    }
+    pos = bc_next(obj, pos);
+  }
+}
+
+/*
+ * A group or call that was compiled before is referred to by a VPTR token that holds
+ * the position of its last operation. When two operations change place, the tokens
+ * that are still waiting to be used have to follow them.
+ */
+static void bc_vptr_swap(char **text, uint16_t x, uint16_t y) {
+  uint16_t pos = 0, start = 0, len = 0;
+  uint8_t type = 0;
+
+  while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
+    if(type == VPTR) {
+      uint16_t p = ((getval((*text)[start+sizeof(uint8_t)]) & 0xFF) << 8);
+      p |= getval((*text)[start+sizeof(uint8_t)+sizeof(uint8_t)]) & 0xFF;
+      uint16_t n = p;
+      if(p == x) {
+        n = y;
+      } else if(p == y) {
+        n = x;
+      }
+      if(n != p) {
+        setval((*text)[start+sizeof(uint8_t)], (n >> 8) & 0xFF);
+        setval((*text)[start+sizeof(uint8_t)+sizeof(uint8_t)], n & 0xFF);
+      }
+    }
+    if(type == TEOF) {
+      break;
+    }
+    pos++;
+  }
+}
+
+/*
+ * Two operations changed place. The tokens that wait for them and the position that
+ * the caller follows have to change with them.
+ */
+static void bc_math_swapped(char **text, int32_t *track, uint16_t x, uint16_t y) {
+  bc_vptr_swap(text, x, y);
+  if(track != NULL) {
+    if(*track == x) {
+      *track = y;
+    } else if(*track == y) {
+      *track = x;
+    }
+  }
+}
+
+static void bc_math_move_closest(struct rules_t *obj, char **text, int16_t limit, int32_t *track) {
   int16_t tmp1 = -1, tmp1B = -1, tmp1C = -1;
   uint16_t nrbytes = bc_before(getval(obj->bc.nrbytes));
 
@@ -2340,11 +3314,18 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             /* LCOV_EXCL_STOP*/
           }
 
-          if(tmp1B < limit) {
-            break;
-          }
+          /* tmp1B only moves forward from a position that is not below limit */
 
           struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+          /*
+           * Only operations and the loading of a variable stand between the two
+           * operations. Anything else must stay where it is.
+           */
+          /* LCOV_EXCL_START*/
+          if(!bc_math_movable(gettype(y->type))) {
+            break;
+          }
+          /* LCOV_EXCL_STOP*/
           uint8_t xT = getval(x->type);
           int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
           int16_t yA = (int8_t)getval(y->a);
@@ -2357,93 +3338,8 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
           setval(y->b, xB);
           setval(y->c, xC);
 
-          tmp1C = limit;
-          while(tmp1C != -1) {
-            struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
-
-            if(gettype(z->type) != OP_GETVAL &&
-               gettype(z->type) != OP_CALL) {
-              if(getval(z->c) == xA) {
-                setval(z->c, yA);
-              } else if(getval(z->c) == yA) {
-                setval(z->c, xA);
-              }
-              if(getval(z->b) == xA) {
-                setval(z->b, yA);
-              } else if(getval(z->b) == yA) {
-                setval(z->b, xA);
-              }
-            }
-            tmp1C = bc_next(obj, tmp1C);
-          }
-        }
-      }
-    }
-    x = (struct vm_top_t *)&obj->bc.buffer[nrbytes];
-    if(gettype(x->type) == OP_GETVAL) {
-      tmp1 = nrbytes;
-      tmp1B = -1;
-
-      if((int8_t)getval(x->a) >= 0) {
-        tmp1B = tmp1;
-        while((tmp1B = bc_before(tmp1B)) != -1 && tmp1B >= limit) {
-          struct vm_top_t *xB = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
-          if(gettype(xB->type) == OP_GETVAL || gettype(xB->type) == OP_CALL) {
-            continue;
-          }
-          if(getval(x->a) == getval(xB->b)) {
-            break;
-          }
-        }
-      }
-
-      if(tmp1B != -1 && tmp1B >= limit) {
-        while(tmp1B < tmp1) {
-          struct vm_top_t *x = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
-
-          if((tmp1B = bc_next(obj, tmp1B)) == -1) {
-            /* LCOV_EXCL_START*/
-            logprintf_P(F("FATAL: Internal error in %s #%d %d"), __FUNCTION__, __LINE__);
-            exit(-1);
-            /* LCOV_EXCL_STOP*/
-          }
-
-          if(tmp1B < limit) {
-            break;
-          }
-
-          struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
-          uint8_t xT = getval(x->type);
-          int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
-          int16_t yA = (int8_t)getval(y->a);
-
-          setval(x->type, getval(y->type));
-          setval(x->b, getval(y->b));
-          setval(x->c, getval(y->c));
-
-          setval(y->type, xT);
-          setval(y->b, xB);
-          setval(y->c, xC);
-
-          tmp1C = limit;
-          while(tmp1C != -1) {
-            struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
-
-            if(gettype(z->type) != OP_GETVAL &&
-               gettype(z->type) != OP_CALL) {
-              if(getval(z->c) == xA) {
-                setval(z->c, yA);
-              } else if(getval(z->c) == yA) {
-                setval(z->c, xA);
-              }
-              if(getval(z->b) == xA) {
-                setval(z->b, yA);
-              } else if(getval(z->b) == yA) {
-                setval(z->b, xA);
-              }
-            }
-            tmp1C = bc_next(obj, tmp1C);
-          }
+          bc_math_rename(obj, limit, xA, yA);
+          bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
         }
       }
     }
@@ -2490,6 +3386,9 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             }
 
             struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
+            if(!bc_math_movable(gettype(y->type))) {
+              break;
+            }
             uint8_t xT = getval(x->type);
           int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
           int16_t yA = (int8_t)getval(y->a);
@@ -2502,25 +3401,8 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             setval(y->b, xB);
             setval(y->c, xC);
 
-            tmp1B = limit;
-            while(tmp1B != -1) {
-              struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
-
-              if(gettype(z->type) != OP_GETVAL &&
-                 gettype(z->type) != OP_CALL) {
-                if(getval(z->c) == xA) {
-                  setval(z->c, yA);
-                } else if(getval(z->c) == yA) {
-                  setval(z->c, xA);
-                }
-                if(getval(z->b) == xA) {
-                  setval(z->b, yA);
-                } else if(getval(z->b) == yA) {
-                  setval(z->b, xA);
-                }
-              }
-              tmp1B = bc_next(obj, tmp1B);
-            }
+            bc_math_rename(obj, limit, xA, yA);
+            bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
           }
         }
       }
@@ -2568,6 +3450,9 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             }
 
             struct vm_top_t *y = (struct vm_top_t *)&obj->bc.buffer[tmp1B];
+            if(!bc_math_movable(gettype(y->type))) {
+              break;
+            }
             uint8_t xT = getval(x->type);
           int16_t xA = (int8_t)getval(x->a), xB = (int8_t)getval(x->b), xC = (int8_t)getval(x->c);
           int16_t yA = (int8_t)getval(y->a);
@@ -2580,25 +3465,8 @@ static void bc_math_move_closest(struct rules_t *obj, int16_t limit) {
             setval(y->b, xB);
             setval(y->c, xC);
 
-            tmp1C = limit;
-            while(tmp1C != -1) {
-              struct vm_top_t *z = (struct vm_top_t *)&obj->bc.buffer[tmp1C];
-
-              if(gettype(z->type) != OP_GETVAL &&
-                 gettype(z->type) != OP_CALL) {
-                if(getval(z->c) == xA) {
-                  setval(z->c, yA);
-                } else if(getval(z->c) == yA) {
-                  setval(z->c, xA);
-                }
-                if(getval(z->b) == xA) {
-                  setval(z->b, yA);
-                } else if(getval(z->b) == yA) {
-                  setval(z->b, xA);
-                }
-              }
-              tmp1C = bc_next(obj, tmp1C);
-            }
+            bc_math_rename(obj, limit, xA, yA);
+            bc_math_swapped(text, track, (uint16_t)((uint8_t *)x - (uint8_t *)obj->bc.buffer), (uint16_t)((uint8_t *)y - (uint8_t *)obj->bc.buffer));
           }
         }
       }
@@ -2656,13 +3524,21 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
           heap_in = vm_heap_push(obj, a, text, start, len, 0);
         }
         heap_in = vm_val_posr(heap_in);
+        if(heap_in < VM_HEAP_SLOT_MIN) {
+          /* LCOV_EXCL_START*/
+          logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+          return -1;
+          /* LCOV_EXCL_STOP*/
+        }
         bc_in = heap_in;
       }
       (*pos)++;
     } break;
+    /* LCOV_EXCL_START*/
     default: {
       logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
       return -1;
+    /* LCOV_EXCL_STOP*/
     }
   }
 
@@ -2719,6 +3595,12 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
               d = vm_heap_push(obj, c, text, start, len, 0);
             }
             d = vm_val_posr(d);
+            if(d < VM_HEAP_SLOT_MIN) {
+              /* LCOV_EXCL_START*/
+              logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+              return -1;
+              /* LCOV_EXCL_STOP*/
+            }
           }
         } break;
         default: {
@@ -2819,10 +3701,6 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                     break;
                   }
 
-                  if(gettype(z->type) == OP_GETVAL) {
-                    break;
-                  }
-
                   setval(x->type, getval(z->type));
                   setval(x->b, getval(z->b));
                   setval(x->c, getval(z->a));
@@ -2831,7 +3709,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   setval(z->b, getval(z->c));
                   setval(z->c, d);
 
-                  bc_math_move_closest(obj, limit);
+                  bc_math_move_closest(obj, text, limit, &tmp2B);
 
                   tmp2 = tmp2B;
                 } else {
@@ -2877,7 +3755,16 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   }
 
                   if(getval(z->type) == OP_GETVAL) {
-                    break;
+                    /*
+                     * The left operand is a variable, there is nothing to
+                     * rotate with. Continue with the operation in front of
+                     * this one, like for a constant, instead of stopping:
+                     * the right side of "$a ^ b ^ c ^ d" still had to be
+                     * rotated, so it was evaluated as $a ^ ((b ^ c) ^ d).
+                     */
+                    tmp2 = tmp1;
+                    tmp1 = bc_before(tmp2);
+                    continue;
                   }
 
                   setval(x->type, getval(z->type));
@@ -2888,7 +3775,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
                   setval(z->b, getval(z->c));
                   setval(z->c, d);
 
-                  bc_math_move_closest(obj, limit);
+                  bc_math_move_closest(obj, text, limit, NULL);
                 } else {
                   tmp2 = tmp1;
                 }
@@ -2909,6 +3796,7 @@ static int32_t bc_parse_math_order(char **text, struct rules_t *obj, uint16_t *p
 }
 
 uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t end) {
+  lexer_peek_reset();
   uint16_t i = 0, nr = 0, x = 0, y = 0;
   uint16_t pos = 0;
   uint8_t loop = 1, type = 0;
@@ -2922,9 +3810,15 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
     switch(type) {
       case TELSEIF:
       case TIF:{
+        /*
+         * The range is an expression and an expression holds no 'if', so this
+         * is not reached. The size is kept for the move below.
+         */
+        /* LCOV_EXCL_START*/
         if(nr >= start && nr <= end) {
           x += 2;
         }
+        /* LCOV_EXCL_STOP*/
         i += 2;
       } break;
       case VNULL:
@@ -2995,9 +3889,12 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
         i += 2;
       } break;
       case TEOF: {
+        /* A rule ends with 'end', so the end of the text is not in the range */
+        /* LCOV_EXCL_START*/
         if(nr >= start && nr <= end) {
           x += 1;
         }
+        /* LCOV_EXCL_STOP*/
         i += 1;
         loop = 0;
       } break;
@@ -3062,10 +3959,13 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
 }
 
 static int16_t rule_create(char **text, struct rules_t *obj) {
+  lexer_peek_reset();
+  bc_overflow = 0;
   int32_t rewind = -1, in_child = -1;
   uint16_t start = 0, len = 0, pos = 0, ret = 0, val = 0;
   uint16_t loop = 1, paren[2] = { 0 };
   uint8_t type = 0, go = 0, mathcnt = 0, depth = 1;
+  int32_t if_pos = -1;
 
 #ifdef DEBUG
   {
@@ -3093,18 +3993,258 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   go = type;
 
   {
+    /*
+     * A rule must be closed by an `end` and can never have more `end`s than
+     * there are `on` (at the start of a rule; elsewhere an event is a call)
+     * and `if` statements, and every one of them needs its own `end`.
+     */
+    int16_t blocks = 0;
+    uint8_t prev = TEOF, prevprev = TEOF, need_then = 0;
+    uint8_t paren_depth = 0;
+    uint32_t paren_call = 0;
+    uint8_t in_header = 0;
     while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
-      if(type == TVAR) {
-        varstack_add(text, start+1, len, 1);
-      } else if(type == TEVENT) {
-        varstack_add(text, start+1, len, 1);
+      if(pos == 0 && type == TEVENT) {
+        in_header = 1;
       }
+      if(in_header == 1) {
+        /* The header of an `on` block is: name [ '(' $variable [, $variable]... ')' ] then */
+        switch(type) {
+          case TEVENT:
+          case LPAREN:
+          case RPAREN:
+          case TVAR:
+          case TCOMMA:
+          case TTHEN: {
+          } break;
+          default: {
+            logprintf_P(F("ERROR: Only variables are allowed in the arguments of an event (%d)"), pos);
+            return -1;
+          } break;
+        }
+        if(type == TTHEN) {
+          in_header = 0;
+        }
+      }
+      if(type == RPAREN && prev == TCOMMA) {
+        logprintf_P(F("ERROR: Unexpected ',' before ')' (%d)"), pos);
+        return -1;
+      }
+      if((type == TEVENT && pos == 0) || type == TIF) {
+        blocks++;
+      } else if(type == TEND) {
+        blocks--;
+      }
+      if(blocks < 0 || (type == TEOF && (prev != TEND || blocks != 0))) {
+        logprintf_P(F("ERROR: Unbalanced or missing 'end' statement"));
+        return -1;
+      }
+
+      /*
+       * The condition of an `if` / `else if` and the header of an `on` block
+       * are closed by a `then`, and a `then` is only valid there.
+       */
+      if(type == TTHEN) {
+        if(need_then == 0) {
+          logprintf_P(F("ERROR: Unexpected 'then'"));
+          return -1;
+        }
+        need_then = 0;
+      } else if(need_then == 1) {
+        switch(type) {
+          case TSEMICOLON:
+          case TEND:
+          case TELSE:
+          case TELSEIF:
+          case TIF:
+          case TEOF: {
+            logprintf_P(F("ERROR: Missing 'then'"));
+            return -1;
+          } break;
+          default: break;
+        }
+      }
+      if((type == TEVENT && pos == 0) || type == TIF || type == TELSEIF) {
+        need_then = 1;
+      }
+
+      /*
+       * Two values can't follow each other ("$a $b", "1 2", "(1) 2"), and a
+       * statement starts with an assignment target, a function / event call,
+       * an `if` or one of the block keywords.
+       */
+      {
+        uint8_t operand_end = 0, operand_start = 0;
+        switch(prev) {
+          case TNUMBER1:
+          case TNUMBER2:
+          case TNUMBER3:
+          case TSTRING:
+          case TVAR:
+          case TEVENT:
+          case RPAREN:
+          case VPTR:
+          case VCHAR:
+          case VINTEGER:
+          case VFLOAT:
+          case VNULL: {
+            operand_end = 1;
+          } break;
+          default: break;
+        }
+        switch(type) {
+          case TNUMBER1:
+          case TNUMBER2:
+          case TNUMBER3:
+          case TSTRING:
+          case TVAR:
+          case TEVENT:
+          case TFUNCTION:
+          case LPAREN:
+          case VPTR:
+          case VCHAR:
+          case VINTEGER:
+          case VFLOAT:
+          case VNULL: {
+            operand_start = 1;
+          } break;
+          default: break;
+        }
+        /* An event that is followed by a parenthesis is a call, not a value */
+        if(operand_end == 1 && operand_start == 1 && !(prev == TEVENT && type == LPAREN)) {
+          logprintf_P(F("ERROR: Missing operator or ';' before token %d"), pos);
+          return -1;
+        }
+        if(prev == TTHEN || prev == TSEMICOLON || prev == TELSE || prev == TEND) {
+          switch(type) {
+            case TVAR:
+            case TFUNCTION:
+            case TEVENT:
+            case TIF:
+            case TELSE:
+            case TELSEIF:
+            case TEND:
+            case TEOF: {
+            } break;
+            default: {
+              logprintf_P(F("ERROR: Unexpected token at the start of a statement (%d)"), pos);
+              return -1;
+            } break;
+          }
+        }
+        if(prev == TVAR && (pos == 1 || prevprev == TTHEN || prevprev == TSEMICOLON || prevprev == TELSE || prevprev == TEND) && type != TASSIGN) {
+          logprintf_P(F("ERROR: Expected '=' after a variable at the start of a statement (%d)"), pos);
+          return -1;
+        }
+        if(type == TASSIGN &&
+           !(prev == TVAR && (pos == 1 || prevprev == TTHEN || prevprev == TSEMICOLON || prevprev == TELSE || prevprev == TEND))) {
+          /* An assignment is only valid directly after the variable at the start of a statement. */
+          logprintf_P(F("ERROR: Unexpected '=' (%d)"), pos);
+          return -1;
+        }
+        if(type == TSEMICOLON) {
+          switch(prev) {
+            case TTHEN:
+            case TELSE:
+            case TSEMICOLON:
+            case TASSIGN:
+            case TOPERATOR:
+            case TEVENT:
+            case TEOF: {
+              logprintf_P(F("ERROR: Empty statement"));
+              return -1;
+            } break;
+            default: break;
+          }
+        }
+        if(type == RPAREN && prev == LPAREN && prevprev == TFUNCTION) {
+          logprintf_P(F("ERROR: Function call without arguments (%d)"), pos);
+          return -1;
+        }
+        if(type == RPAREN && prev == LPAREN && prevprev != TEVENT) {
+          /*
+           * Only an event call can have empty parentheses. A group such as
+           * "(\n )" would otherwise reach the parser without an expression.
+           */
+          logprintf_P(F("ERROR: Empty parentheses (%d)"), pos);
+          return -1;
+        }
+        if(type == TTHEN && prev != TEVENT && operand_end == 0) {
+          logprintf_P(F("ERROR: Unexpected 'then'"));
+          return -1;
+        }
+        if(type == TCOMMA && operand_end == 0) {
+          logprintf_P(F("ERROR: Unexpected ','"));
+          return -1;
+        }
+        if(type == TOPERATOR && operand_end == 0) {
+          logprintf_P(F("ERROR: Operator without left operand (%d)"), pos);
+          return -1;
+        }
+        if((type == TOPERATOR && prev == TSTRING) || (type == TSTRING && prev == TOPERATOR)) {
+          /*
+           * Operators only work on numbers. A string literal next to one
+           * would only fail when the rule runs, deep inside the VM.
+           */
+          logprintf_P(F("ERROR: Operators do not support strings (%d)"), pos);
+          return -1;
+        }
+      }
+
+      /*
+       * Parentheses must match and a ',' is only valid between the arguments
+       * of a function or event call, never in a plain `(...)` group.
+       */
+      if(paren_depth > 0 && (type == TSEMICOLON || type == TIF || type == TTHEN || type == TELSE || type == TELSEIF || type == TEND)) {
+        /* Statements and blocks cannot start or end inside an open parenthesis. */
+        logprintf_P(F("ERROR: Unexpected statement keyword or ';' inside parentheses (%d)"), pos);
+        return -1;
+      }
+      if(type == LPAREN) {
+        if(paren_depth >= 32) {
+          logprintf_P(F("ERROR: Parentheses are nested too deep"));
+          return -1;
+        }
+        if(prev == TFUNCTION || prev == TEVENT) {
+          paren_call |= (1UL << paren_depth);
+        } else {
+          paren_call &= ~(1UL << paren_depth);
+        }
+        paren_depth++;
+      } else if(type == RPAREN) {
+        /* The tokenizer refuses a ')' without a '(' */
+        if(paren_depth > 0) {
+          paren_depth--;
+        }
+      } else if(type == TCOMMA) {
+        if(paren_depth == 0 || (paren_call & (1UL << (paren_depth-1))) == 0) {
+          logprintf_P(F("ERROR: Unexpected ',' outside a function call"));
+          return -1;
+        }
+      }
+
+      prevprev = prev;
+      prev = type;
       pos++;
     }
+  }
+
+  /* Only commit variable names after the structural validation succeeds. */
+  pos = 0;
+  while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
+    if(type == TVAR || type == TEVENT) {
+      varstack_add(text, start+1, len, 1);
+    }
+    pos++;
   }
   pos = 0;
 
   while(loop) {
+    if(bc_overflow == 1) {
+      /* LCOV_EXCL_START*/
+      return -1;
+      /* LCOV_EXCL_STOP*/
+    }
 #ifdef ESP8266
     ESP.wdtFeed();
 #endif
@@ -3139,6 +4279,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 jmp = (struct vm_top_t *)&obj->bc.buffer[lastjmp];
                 if((int8_t)getval(jmp->b) == depth) {
                   int16_t step = getval(obj->bc.nrbytes);
+                  if(((step-lastjmp)/sizeof(struct vm_top_t))+1 > UINT8_MAX) {
+                    logprintf_P(F("ERROR: Block too long (a jump over more than %d operations)"), UINT8_MAX);
+                    return -1;
+                  }
                   setval(jmp->a, ((step-lastjmp)/sizeof(struct vm_top_t))+1);
                   setval(jmp->b, 0);
                   break;
@@ -3215,6 +4359,11 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               ret = TEVENT;
               pos += 2;
             } break;
+            /*
+             * Everything else behind the name of an event is refused before,
+             * by the check of the arguments of an event and the check for two
+             * values that follow each other.
+             */
             /* LCOV_EXCL_START*/
             default: {
               logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
@@ -3257,16 +4406,15 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         /*
          * Check if we've entered a nested if/else block
          */
-        if(go == TIF && pos > 0) {
-          uint16_t tmp = pos-1;
-
-          uint8_t a = 0;
-          while(tmp > 0 && lexer_peek(text, tmp, &a, &start, &len) > 0 && a != TIF && a != TEND && a != TTHEN) {
-            tmp--;
-          }
-          if(a == TIF) {
-            depth++;
-          }
+        if(go == TIF && lexer_peek(text, pos, &type, &start, &len) >= 0 && type == TIF &&
+           (if_pos == -1 || if_pos != pos)) {
+          /*
+           * The nesting level is counted once for each `if` token. This state is also
+           * entered again for the same token when the condition is a group, like in
+           * "if ($a == 1) then", which used to leave the level too low.
+           */
+          if_pos = pos;
+          depth++;
         }
 
         if(lexer_peek(text, pos, &type, &start, &len) < 0) {
@@ -3274,6 +4422,53 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
           return -1;
           /* LCOV_EXCL_STOP*/
+        }
+
+        /*
+         * An `if` or `else if` must be followed by a condition
+         */
+        if(type == TIF || type == TELSEIF) {
+          uint8_t next = 0;
+          uint16_t nstart = 0, nlen = 0;
+          if(lexer_peek(text, pos+1, &next, &nstart, &nlen) < 0) {
+            /* LCOV_EXCL_START*/
+            logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+            return -1;
+            /* LCOV_EXCL_STOP*/
+          }
+          switch(next) {
+            case TNUMBER1:
+            case TNUMBER2:
+            case TNUMBER3:
+            case TSTRING:
+            case TVAR:
+            case TFUNCTION:
+            case VPTR:
+            case VCHAR:
+            case VINTEGER:
+            case VFLOAT:
+            case VNULL: {
+            } break;
+            case LPAREN: {
+              /*
+               * A call of an event has no value. The parentheses around the whole
+               * condition are not written, so the call is the next token and
+               * the check above refuses it. Parentheses that stay hold a
+               * part of the condition: "if (foo($a) + 1) == 2 then".
+               */
+              uint16_t k = pos+1;
+              uint8_t inner = 0;
+              while(lexer_peek(text, ++k, &inner, &nstart, &nlen) >= 0 && inner == LPAREN);
+              if(inner == TEVENT) {
+                logprintf_P(F("ERROR: Expected a condition after 'if'"));
+                return -1;
+              }
+            } break;
+            default: {
+              logprintf_P(F("ERROR: Expected a condition after 'if'"));
+              return -1;
+            } break;
+          }
         }
 
         switch(type) {
@@ -3297,7 +4492,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           paren[0] = getval(obj->bc.nrbytes);
           int32_t pos1 = bc_whatfirst(text, pos, TTHEN);
           if(pos1 == -1) {
+            /* LCOV_EXCL_START*/
             return -1;
+            /* LCOV_EXCL_STOP*/
           } else {
             pos = pos1;
           }
@@ -3345,6 +4542,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                * if max(0) then ...
                */
               case TFUNCTION:
+              case TSTRING:
               case TNUMBER: {
                 /*
                  * Make sure we are inside IF and TELSEIF
@@ -3357,6 +4555,14 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                   }
                 }
                 if(a == TIF || a == TELSEIF) {
+                  /*
+                   * A string is no number and has no outcome of its own, use a
+                   * function that gives a number or a comparison.
+                   */
+                  if(ret == TSTRING) {
+                    logprintf_P(F("ERROR: A string is no condition (%d)"), __LINE__);
+                    return -1;
+                  }
                   bc_parent(obj, OP_TEST, val, 0, 0);
                 }
               } break;
@@ -3429,6 +4635,17 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 continue;
               } break;
               case TVAR: {
+                /*
+                 * Same as for the other statements that can follow a call
+                 * (see above): without this reset the numbering of the
+                 * operations of "foo(); $a = ..." continues behind the call,
+                 * the marker of the first operation (number 1) of the
+                 * expression is missing, bc_parse_math_order searches back
+                 * to the start of the rule and the reordering rotated over
+                 * the operations of the statements in front of it, forever
+                 * for some chains of ^ operators.
+                 */
+                mathcnt = 0;
                 go = TVAR;
                 ret = TIF;
                 continue;
@@ -3441,11 +4658,18 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               /* LCOV_EXCL_STOP*/
             }
           } break;
+          /*
+           * ret is only set to TVAR when an assignment starts. No test and none
+           * of 1500 random rules of ifs, assignments and calls is in the state
+           * of an if-condition with that value.
+           */
+          /* LCOV_EXCL_START*/
           case TVAR: {
             go = TVAR;
             ret = TIF;
             continue;
           } break;
+          /* LCOV_EXCL_STOP*/
           case TEVENT:
           case TFUNCTION:
           case LPAREN: {
@@ -3470,7 +4694,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             return -1;
           } break;
           /* LCOV_EXCL_STOP*/
-        }
+        } /* LCOV_EXCL_LINE*/
         if(lexer_peek(text, pos+1, &type, &start, &len) <= 0) {
           /* LCOV_EXCL_START*/
           logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
@@ -3488,23 +4712,16 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               ret = TFUNCTION;
               go = TIF;
             } else {
-              if(lexer_peek(text, pos+2, &type, &start, &len) <= 0) {
-                /* LCOV_EXCL_START*/
-                logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
-                return -1;
-                /* LCOV_EXCL_STOP*/
-              }
-
-              if(type == TTHEN) {
-                pos+=3;
-                ret = go;
-                go = type;
-              } else {
-                /* LCOV_EXCL_START*/
-                logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
-                return -1;
-                /* LCOV_EXCL_STOP*/
-              }
+              /*
+               * A condition that is one group is written without it, so the
+               * only value that can be a pointer behind an `if` is a call. It
+               * cannot be reached, a pointer to another opcode means that the
+               * bytecode is wrong.
+               */
+              /* LCOV_EXCL_START*/
+              logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
+              return -1;
+              /* LCOV_EXCL_STOP*/
             }
           } break;
           case TVAR: {
@@ -3530,9 +4747,11 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TEND:
           case TOPERATOR: {
           } break;
+          /* LCOV_EXCL_START*/
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
+          /* LCOV_EXCL_STOP*/
           } break;
         }
       } break;
@@ -3553,46 +4772,16 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
 
         if(type == TOPERATOR) {
+          /*
+           * The callers already look ahead for an operator and then set
+           * `go` to TOPERATOR themselves. Kept as safe-guard.
+           * Note that `type` can never be RPAREN here: it is either the
+           * TOPERATOR found at `pos+1` or the value token at `pos`.
+           */
+          /* LCOV_EXCL_START*/
           go = TOPERATOR;
           ret = TNUMBER1;
-        } else if(type == RPAREN) {
-          if(in_child == -1) {
-            /* LCOV_EXCL_START*/
-            logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
-            return -1;
-            /* LCOV_EXCL_STOP*/
-          }
-          if(lexer_peek(text, in_child, &type, &start, &len) < 0) {
-            /* LCOV_EXCL_START*/
-            logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
-            return -1;
-            /* LCOV_EXCL_STOP*/
-          }
-
-          if(ret == TNUMBER || ret == TOPERATOR || ret == TSTRING) {
-            if(type == TFUNCTION || (type == TEVENT && in_child > 0)) {
-              if(ret == TSTRING) {
-                bc_parent(obj, OP_PUSH, val, 0, 1);
-              } else {
-                bc_parent(obj, OP_PUSH, val, 0, 0);
-              }
-            }
-          }
-
-          /*
-           * Don't go back to `in_child` if we are
-           * inside a simple hook set: if (3 == 3) then
-           *                              ^      ^
-           * instead of: $a = max(3, 3)
-           * where we can return to TFUNCTION
-           */
-          if(type == LPAREN) {
-            go = RPAREN;
-            ret = LPAREN;
-          } else {
-            ret = go;
-            go = type;
-          }
+          /* LCOV_EXCL_STOP*/
         } else {
           go = ret;
           ret = TNUMBER;
@@ -3647,6 +4836,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 a = vm_heap_push(obj, type, text, start, len, 0);
               }
               a = vm_val_posr(a);
+              if(a < VM_HEAP_SLOT_MIN) {
+                logprintf_P(F("ERROR: Too many values in the rule (a value does not fit in the heap)"));
+                return -1;
+              }
             }
           }
 
@@ -3673,11 +4866,40 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
       } break;
       case TASSIGN: {
+        /*
+         * An assignment needs a value: `$a = ;` is invalid
+         */
+        {
+          uint8_t a = 0, b = 0;
+          uint16_t astart = 0, alen = 0;
+          uint16_t apos = pos;
+          if(lexer_peek(text, apos, &a, &astart, &alen) >= 0 && a != TASSIGN) {
+            apos++;
+          }
+          if(lexer_peek(text, apos, &a, &astart, &alen) >= 0 && a == TASSIGN &&
+             lexer_peek(text, apos+1, &b, &astart, &alen) >= 0) {
+            switch(b) {
+              case TSEMICOLON:
+              case TEND:
+              case TEOF:
+              case TTHEN:
+              case TELSE:
+              case TELSEIF:
+              case TIF: {
+                logprintf_P(F("ERROR: Expected a value after '='"));
+                return -1;
+              } break;
+              default: break;
+            }
+          }
+        }
         uint16_t tmp = pos;
         paren[0] = getval(obj->bc.nrbytes);
         int32_t pos1 = bc_whatfirst(text, pos, TSEMICOLON);
         if(pos1 == -1) {
+          /* LCOV_EXCL_START*/
           return -1;
+          /* LCOV_EXCL_STOP*/
         } else {
           pos = pos1;
         }
@@ -3828,7 +5050,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             paren[0] = getval(obj->bc.nrbytes);
             int32_t pos1 = bc_whatfirst(text, pos, TSEMICOLON);
             if(pos1 == -1) {
+              /* LCOV_EXCL_START*/
               return -1;
+              /* LCOV_EXCL_STOP*/
             } else {
               pos = pos1;
             }
@@ -3840,7 +5064,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
                 return -1;
                 /* LCOV_EXCL_STOP*/
               }
-              pos++;
+              if(type != LPAREN) {
+                pos++;
+              }
               go = type;
               ret = TFUNCTION;
             } else {
@@ -3876,18 +5102,26 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             go = RPAREN;
             ret = TFUNCTION;
           } break;
-          case TSEMICOLON: {
-            go = TVAR;
-            ret = TFUNCTION;
-          } break;
           case LPAREN: {
             go = LPAREN;
             ret = TFUNCTION;
           } break;
           case TCOMMA: {
+            uint8_t next = 0;
             pos++;
-            go = LPAREN;
-            ret = TFUNCTION;
+            if(lexer_peek(text, pos+1, &next, &start, &len) >= 0 && next == TOPERATOR) {
+              /*
+               * The next argument is a group of operators: the operand is at `pos`
+               * and the operator behind it. This is the same as the lookahead of
+               * LPAREN, which is skipped when a call as argument comes first:
+               * max(max(1, 2), max(3, 4) - $a, 2 - $a, 3)
+               */
+              go = TOPERATOR;
+              ret = LPAREN;
+            } else {
+              go = LPAREN;
+              ret = TFUNCTION;
+            }
           } break;
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
@@ -3906,6 +5140,30 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
         struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[step];
         val = getval(node->a);
+
+        /*
+         * A condition that ends in an arithmetic operation, like "if $a + $b then",
+         * has no comparison that sets the result of the test: the condition used the
+         * result of an earlier test. Test the value of the operation like the value
+         * of a single token condition: "if $a then".
+         */
+        {
+          uint8_t next = 0;
+          uint16_t nstart = 0, nlen = 0;
+          if(gettype(node->type) >= OP_SUB && gettype(node->type) <= OP_MOD &&
+             lexer_peek(text, pos, &next, &nstart, &nlen) >= 0 && next == TTHEN) {
+            uint16_t tmp = pos;
+            uint8_t a = 0;
+            while(tmp > 0 && lexer_peek(text, --tmp, &a, &nstart, &nlen) >= 0) {
+              if(a == TTHEN || a == TELSE || a == TELSEIF || a == TIF || a == TSEMICOLON) {
+                break;
+              }
+            }
+            if(a == TIF || a == TELSEIF) {
+              bc_parent(obj, OP_TEST, val, 0, 0);
+            }
+          }
+        }
 
         go = ret;
         ret = TOPERATOR;
@@ -3933,10 +5191,8 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TTHEN: {
           } break;
           default: {
-            /* LCOV_EXCL_START*/
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
-            /* LCOV_EXCL_STOP*/
           } break;
         }
 
@@ -4024,8 +5280,16 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
 
         if(type == VPTR && in_child == -1) {
           if(pos == 0) {
-            go = TIF;
-            ret = LPAREN;
+            /*
+             * The arguments of the event are done: "on foo($a) then ...". Continue
+             * after the `then` like an event without arguments does. Entering
+             * the `if` state here made the first statement look for groups in
+             * the whole rest of the rule, because it stops at a `then`, so the
+             * group of a later statement was compiled before the statements in
+             * front of it.
+             */
+            go = TTHEN;
+            ret = TEVENT;
             pos+=2;
           } else {
             go = TIF;
@@ -4149,8 +5413,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               /* LCOV_EXCL_STOP*/
             }
             if(type == TTHEN) {
+              /* LCOV_EXCL_START*/
               logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
               return -1;
+              /* LCOV_EXCL_STOP*/
             }
           } break;
           case VNULL:
@@ -4254,7 +5520,15 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         if(type == TEOF) {
           bc_parent(obj, OP_RET, 0, 0, 0);
 
-          bc_assign_slots(obj);
+          /* The last opcode may be the one that did not fit, the bytecode is not complete then */
+          if(bc_overflow == 1) {
+            /* LCOV_EXCL_START*/
+            return -1;
+            /* LCOV_EXCL_STOP*/
+          }
+          if(bc_assign_slots(obj) < 0) {
+            return -1;
+          }
 
           loop = 0;
         } else if(type == TEND) {
@@ -4273,6 +5547,10 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             if(gettype(obj->bc.buffer[lastjmp]) == OP_JMP) {
               jmp = (struct vm_top_t *)&obj->bc.buffer[lastjmp];
               if((int8_t)getval(jmp->b) == depth) {
+                if(((step-lastjmp)/sizeof(struct vm_top_t)) > UINT8_MAX) {
+                  logprintf_P(F("ERROR: Block too long (a jump over more than %d operations)"), UINT8_MAX);
+                  return -1;
+                }
                 setval(jmp->b, 0);
                 setval(jmp->a, ((step-lastjmp)/sizeof(struct vm_top_t)));
               }
@@ -4315,7 +5593,7 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   return 0;
 }
 
-int8_t rule_run(struct rules_t *obj, uint8_t validate) {
+static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   uint16_t pos = 0;
   uint8_t t = 0;
 
@@ -4367,11 +5645,16 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     memcpy(&jmptbl, &tmp, sizeof(tmp));
   }
 
-  memset(stack->buffer, 0, getval(stack->bufsize));
-  setval(stack->nrbytes, 4);
+  vm_stack_clear();
 
 /*****************/
   BEGIN:
+    if(stack_overflow == 1) {
+      stack_overflow = 0;
+      logprintf_P(F("ERROR: stack overflow, the rule needs more stack than the memory pool has left"));
+      vm_stack_clear();
+      return -1;
+    }
     uint8_t type = gettype(obj->bc.buffer[pos]);
 #ifdef DEBUG
     printf("rule #%d, pos: %lu, op_id: %d, op: %s\n", obj->nr, pos/sizeof(struct vm_top_t), type, op_names[type].name);
@@ -4386,26 +5669,36 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     int16_t b = vm_val_pos((int8_t)getval(node->b));
     int16_t c = vm_val_pos((int8_t)getval(node->c));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->b) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->c) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(b > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(c > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
 #endif
 
@@ -4425,8 +5718,8 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         x = ((float)(val*-1))*-1;
       } else {
         x = (float)val;
@@ -4478,8 +5771,8 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         y = ((float)(val*-1))*-1;
       } else {
         y = (float)val;
@@ -4585,7 +5878,9 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       }
 
       if(x_type != VNULL && y_type != VNULL) {
+        /* LCOV_EXCL_START*/
         printf("\t%g %s %g = %g -> %d\n", (double)x, op, (double)y, (double)var, vm_val_posr(a));
+        /* LCOV_EXCL_STOP*/
       } else if(x_type != VNULL && y_type == VNULL) {
         printf("\t%g %s NULL = %g -> %d\n", (double)x, op, (double)var, vm_val_posr(a));
       } else if(x_type == VNULL && y_type != VNULL) {
@@ -4596,6 +5891,16 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     }
 #endif
 
+      /*
+       * A comparison with NULL is not true. t holds the outcome of the last
+       * comparison, so it can't be left as the previous operation made it:
+       * "if NULL <= (1 && 1) then".
+       */
+      if(!is_math(type)) {
+        t = 0;
+      }
+
+      vm_heap_drop(obj, a);
       struct vm_vnull_t *value = (struct vm_vnull_t *)&obj->heap->buffer[a];
       setval(value->type, VNULL);
 
@@ -4616,16 +5921,21 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
         }
 
         if(x_type == VNULL && y_type == VNULL) {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s %g = %g -> %d\n", op, (double)y, (double)var, vm_val_posr(a));
         } else if(x_type != VNULL && y_type == VNULL) {
           printf("\tNULL %s %g = %g -> %d\n", op, (double)x, (double)var, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         } else if(x_type != VNULL && y_type != VNULL) {
           printf("\t%g %s %g = %g -> %d\n", (double)x, op, (double)y, (double)var, vm_val_posr(a));
         } else {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s NULL = NULL -> %d\n", op, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         }
       }
 #endif
+      vm_heap_drop(obj, a);
       struct vm_vinteger_t *value = (struct vm_vinteger_t *)&obj->heap->buffer[a];
       setval(value->type, VINTEGER);
       setval(value->value[0], 0);
@@ -4649,17 +5959,22 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
         }
 
         if(x_type == VNULL && y_type == VNULL) {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s %g = %g -> %d\n", op, (double)y, (double)var, vm_val_posr(a));
         } else if(x_type != VNULL && y_type == VNULL) {
           printf("\tNULL %s %g = %g -> %d\n", op, (double)x, (double)var, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         } else if(x_type != VNULL && y_type != VNULL) {
           printf("\t%g %s %g = %g -> %d\n", (double)x, op, (double)y, (double)var, vm_val_posr(a));
         } else {
+          /* LCOV_EXCL_START*/
           printf("\tNULL %s NULL = NULL -> %d\n", op, vm_val_posr(a));
+          /* LCOV_EXCL_STOP*/
         }
       }
 #endif
-      if(modff(var, &nr) == 0) {
+      if(modff(var, &nr) == 0 && var >= -8388608.0f && var <= 8388607.0f) {
+        vm_heap_drop(obj, a);
         struct vm_vinteger_t *value = (struct vm_vinteger_t *)&obj->heap->buffer[a];
         setval(value->type, VINTEGER);
         setval(value->value[0], ((uint32_t)var >> 16) & 0xFF);
@@ -4670,6 +5985,7 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
         uint32_t x = 0;
         float2uint32(f, &x);
 
+        vm_heap_drop(obj, a);
         struct vm_vfloat_t *value = (struct vm_vfloat_t *)&obj->heap->buffer[a];
         setval(value->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
         setval(value->value[0], ((uint32_t)x >> 21) & 0xFF);
@@ -4686,7 +6002,7 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
 /*****************/
   STEP_JMP: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     /* LCOV_EXCL_START*/
     if((uint8_t)getval(node->a) <= 0) {
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
@@ -4698,7 +6014,12 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     if(t == 1 || validate == 1) {
       pos += sizeof(struct vm_top_t);
     } else {
-      pos += (sizeof(struct vm_top_t)*(int8_t)getval(node->a));
+      /*
+       * A jump is always forward and its distance is an unsigned byte (the
+       * check above reads it that way). Reading it as an int8_t sent a jump
+       * over more than 127 operations backwards, outside of the bytecode.
+       */
+      pos += (sizeof(struct vm_top_t)*(uint8_t)getval(node->a));
     }
 
     t = 0;
@@ -4726,8 +6047,8 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       /*
        * Correctly restore sign
        */
-      if(val & 0x800000) {
-        val |= 0xFF000000;
+      if(val & RULES_INTEGER_SIGN_BIT) {
+        val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         x = ((float)(val*-1))*-1;
       } else {
         x = (float)val;
@@ -4746,6 +6067,14 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       t = (x > 0);
     } else if(x_type == VNULL) {
       t = 0;
+    } else if(x_type == VCHAR || x_type == VPTR) {
+      /*
+       * Only a variable or the result of a function can be a string here, as
+       * a pointer to the string. A string is no condition, the result of the
+       * test before would stay.
+       */
+      logprintf_P(F("ERROR: A string is no condition (%d)"), __LINE__);
+      return -1;
     }
 
 #ifdef DEBUG
@@ -4769,25 +6098,50 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     uint16_t b = (uint8_t)getval(node->b)*sizeof(struct vm_vchar_t);
     int16_t a = vm_val_pos((int8_t)getval(node->a));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((uint8_t)getval(node->b)*sizeof(struct vm_vchar_t) >= varstack->nrbytes) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->a) >= 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(a > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
+    }
+    if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+      /* LCOV_EXCL_START*/
+      logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
+      return -1;
+      /* LCOV_EXCL_STOP*/
     }
 #endif
 
     vm_stack_push(b, &varstack->buffer[b]);
-    rule_options.vm_value_get(obj);
 
-#if defined(DEBUG) || defined(COVERALLS)
+    {
+      uint8_t top = rules_gettop();
+      rule_options.vm_value_get(obj);
+      /*
+       * The callback must push exactly one value on top of the name. A host
+       * that has nothing to return for a known name (a sensor that is not
+       * there, a topic without data) may return without pushing anything. That
+       * is the same as no value, so it becomes NULL instead of an error.
+       */
+      if(rules_gettop() == top) {
+        rules_pushnil();
+      }
+    }
+
+#if RULES_VALIDATE_BYTECODE
     /* LCOV_EXCL_START*/
     if(rules_gettop() < 2) {
       logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
@@ -4798,11 +6152,13 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     /* LCOV_EXCL_STOP*/
     switch(rules_type(-1)) {
       case VNULL: {
+        vm_heap_drop(obj, a);
         struct vm_vnull_t *upd = (struct vm_vnull_t *)&obj->heap->buffer[a];
         setval(upd->type, VNULL);
       } break;
       case VINTEGER: {
         int32_t x = rules_tointeger(-1);
+        vm_heap_drop(obj, a);
         struct vm_vinteger_t *upd = (struct vm_vinteger_t *)&obj->heap->buffer[a];
         setval(upd->type, VINTEGER);
         setval(upd->value[0], ((uint32_t)x >> 16) & 0xFF);
@@ -4810,28 +6166,21 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
         setval(upd->value[2], ((uint32_t)x) & 0xFF);
       } break;
       case VCHAR: {
-        int16_t offset = vm_val_pos(-1);
-        offset = getval(stack->nrbytes)-offset;
+        /*
+         * rules_type only returns VCHAR for a VPTR at a valid position of the stack
+         */
+        int16_t offset = getval(stack->nrbytes)-vm_val_pos(-1);
+        struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
 
-        if(offset >= 4) {
-          if(getval(stack->buffer[offset]) == VPTR) {
-            struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
-
-            struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
-            setval(upd->type, VPTR);
-            setval(upd->value, getval(node->value));
-          } else {
-            return -1;
-          }
-        } else {
-          return -1;
-        }
+        struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
+        vm_heap_setptr(upd, getval(node->value));
       } break;
       case VFLOAT: {
         float f = rules_tofloat(-1);
         uint32_t x = 0;
         float2uint32(f, &x);
 
+        vm_heap_drop(obj, a);
         struct vm_vfloat_t *upd = (struct vm_vfloat_t *)&obj->heap->buffer[a];
 
         setval(upd->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
@@ -4842,7 +6191,10 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       } break;
       /* LCOV_EXCL_START*/
       default: {
-        logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+        /*
+         * Only reachable with a token stream that is not valid.
+         */
+        logprintf_P(F("ERROR: Invalid token in rule"));
         return -1;
       } break;
       /* LCOV_EXCL_STOP*/
@@ -4860,10 +6212,13 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
 /*****************/
   STEP_SETVAL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
-#if defined(DEBUG) || defined(COVERALLS)
+
+#if RULES_VALIDATE_BYTECODE
     if((uint8_t)getval(node->a)*sizeof(struct vm_vchar_t) >= varstack->nrbytes) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     // if((int8_t)getval(node->b) > 0) {
       // logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
@@ -4875,10 +6230,12 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       int16_t b = vm_val_pos((int8_t)getval(node->b));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
       if(b > getval(obj->heap->nrbytes)) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -4895,8 +6252,8 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
           /*
            * Correctly restore sign
            */
-          if(val & 0x800000) {
-            val |= 0xFF000000;
+          if(val & RULES_INTEGER_SIGN_BIT) {
+            val |= RULES_INTEGER_SIGN_EXTEND_MASK;
           }
           printf("%s = %d\n", (const char *)var->value, val);
         } break;
@@ -4913,16 +6270,17 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
       rules_remove(-1);
 
-      memset(stack->buffer, 0, getval(stack->bufsize));
-      setval(stack->nrbytes, 4);
+      vm_stack_clear();
     } else if((int8_t)getval(node->b) > 0 || getval(node->c) == 2) {
       uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = ((uint8_t)getval(node->b)-1)*sizeof(struct vm_vchar_t);
 
-#if defined(DEBUG) || defined(COVERALLS)
-      if(b > varstack->nrbytes) {
+#if RULES_VALIDATE_BYTECODE
+      if(b + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -4934,8 +6292,7 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
       rules_remove(-1);
 
-      memset(stack->buffer, 0, getval(stack->bufsize));
-      setval(stack->nrbytes, 4);
+      vm_stack_clear();
     } else { // node->b == 0
       uint16_t a = (uint8_t)getval(node->a)*sizeof(struct vm_vchar_t);
       uint16_t b = ((int8_t)getval(node->b)+1)*rule_max_var_bytes();
@@ -4954,6 +6311,11 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       rules_remove(-1);
       rules_remove(-1);
     }
+    /*
+     * A comparison that is used as a value leaves t set. The jump at the end
+     * of a branch relies on t being 0, so the statement must not leave it.
+     */
+    t = 0;
     pos += sizeof(struct vm_top_t);
 
     goto BEGIN;
@@ -4964,10 +6326,12 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     if((int8_t)getval(node->a) < 0 && getval(node->c) != 1) {
       int16_t a = vm_val_pos((int8_t)getval(node->a));
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
       if(a > getval(obj->heap->nrbytes)) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -4975,10 +6339,12 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     } else {
       uint16_t a = ((uint8_t)getval(node->a)-1)*sizeof(struct vm_vchar_t);
 
-#if defined(DEBUG) || defined(COVERALLS)
-      if(a > varstack->nrbytes) {
+#if RULES_VALIDATE_BYTECODE
+      if(a + sizeof(struct vm_vchar_t) > varstack->nrbytes) {
+        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
         return -1;
+        /* LCOV_EXCL_STOP*/
       }
 #endif
 
@@ -4998,40 +6364,54 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     uint16_t b = (uint8_t)getval(node->b);
     uint16_t c = (int8_t)getval(node->c);
 
-#if defined(DEBUG) || defined(COVERALLS)
+#if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) > 0) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(c != 0 && b >= varstack->nrbytes / sizeof(struct vm_vchar_t)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 1) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
     if(a > getval(obj->heap->nrbytes)) {
+      /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
+      /* LCOV_EXCL_STOP*/
     }
 #endif
 
     if(c == 0) {
       if(rule_functions[b].callback() != 0) {
-        /* LCOV_EXCL_START*/
         logprintf_P(F("FATAL: function call '%s' failed"), rule_functions[b].name);
         return -1;
-        /* LCOV_EXCL_STOP*/
       }
-      if(rules_gettop() == 1 && a != 4) {
+      /*
+       * A call without a result slot has "a" 0. That also maps to heap offset 4,
+       * which is the offset of the first heap slot (-1), so the offset can't be
+       * used to tell the two apart: the result of the first call of a rule,
+       * for example "$s = concat('x', 'y');", was dropped.
+       */
+      if(rules_gettop() == 1 && (int8_t)getval(node->a) != 0) {
         switch(rules_type(-1)) {
           case VNULL: {
+            vm_heap_drop(obj, a);
             struct vm_vnull_t *upd = (struct vm_vnull_t *)&obj->heap->buffer[a];
             setval(upd->type, VNULL);
           } break;
           case VINTEGER: {
             int32_t x = rules_tointeger(-1);
+            vm_heap_drop(obj, a);
             struct vm_vinteger_t *upd = (struct vm_vinteger_t *)&obj->heap->buffer[a];
             setval(upd->type, VINTEGER);
             setval(upd->value[0], ((uint32_t)x >> 16) & 0xFF);
@@ -5039,27 +6419,21 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
             setval(upd->value[2], ((uint32_t)x) & 0xFF);
           } break;
           case VCHAR: {
-            int16_t offset = vm_val_pos(-1);
-            offset = getval(stack->nrbytes)-offset;
+            /*
+             * rules_type only returns VCHAR for a VPTR at a valid position of the stack
+             */
+            int16_t offset = getval(stack->nrbytes)-vm_val_pos(-1);
+            struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
 
-            if(offset >= 4) {
-              if(getval(stack->buffer[offset]) == VPTR) {
-                struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
-                struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
-                setval(upd->type, VPTR);
-                setval(upd->value, getval(node->value));
-              } else {
-                return -1;
-              }
-            } else {
-              return -1;
-            }
+            struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
+            vm_heap_setptr(upd, getval(node->value));
           } break;
           case VFLOAT: {
             float f = rules_tofloat(-1);
             uint32_t x = 0;
             float2uint32(f, &x);
 
+            vm_heap_drop(obj, a);
             struct vm_vfloat_t *upd = (struct vm_vfloat_t *)&obj->heap->buffer[a];
 
             setval(upd->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
@@ -5079,15 +6453,43 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       }
     } else {
       struct vm_vchar_t *var = (struct vm_vchar_t *)&varstack->buffer[b*sizeof(struct vm_vchar_t)];
+      int8_t cbret = rule_options.event_cb(obj, var->value);
+      if(cbret == 1) {
+        /*
+         * The callback only tells us which rule to call (ctx.go). We link the
+         * called rule to its caller (ctx.ret) ourselves, but only after
+         * checking that the called rule isn't already part of the active call
+         * chain. That makes direct (foo -> foo) and mutual (foo -> bar -> foo)
+         * recursion impossible, instead of a hang. The chain length is bounded
+         * as an extra safety net.
+         */
+        struct rules_t *target = obj->ctx.go;
+        uint16_t depth = 0;
+        if(target != NULL) {
+          for(struct rules_t *c = obj; c != NULL; c = c->ctx.ret) {
+            if(c == target || depth >= UINT8_MAX) {
+              logprintf_P(F("ERROR: Recursive rule call"));
+              target = NULL;
+              break;
+            }
+            depth++;
+          }
+        }
+        if(target == NULL) {
+          obj->ctx.go = NULL;
+          cbret = -1;
+        }
+      }
 
-      if(rule_options.event_cb(obj, var->value) == 1) {
+      if(cbret == 1) {
         setval(obj->cont, pos+sizeof(struct vm_top_t));
 
+        obj->ctx.go->ctx.ret = obj;
         obj = obj->ctx.go;
         pos = 0;
 
 #ifdef DEBUG
-      printf("\n");
+        printf("\n");
 #endif
 
         goto BEGIN;
@@ -5098,6 +6500,8 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
       }
     }
 
+    /* See STEP_SETVAL. */
+    t = 0;
     pos += sizeof(struct vm_top_t);
 
     goto BEGIN;
@@ -5107,8 +6511,7 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
 /*****************/
   STEP_CLEAR: {
 
-    memset(stack->buffer, 0, getval(stack->bufsize));
-    setval(stack->nrbytes, 4);
+    vm_stack_clear();
     pos += sizeof(struct vm_top_t);
 
     goto BEGIN;
@@ -5118,6 +6521,7 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     if(rule_options.done_cb != NULL) {
       rule_options.done_cb(obj);
     }
+    vm_heap_release(obj);
     if(obj->ctx.ret != NULL) {
       struct rules_t *newctx = obj->ctx.ret;
       obj->ctx.ret = NULL;
@@ -5137,6 +6541,36 @@ int8_t rule_run(struct rules_t *obj, uint8_t validate) {
     }
     goto BEGIN;
   }
+}
+
+/* The VM uses shared global state; reject recursive entry into the interpreter.
+ *
+ * This is a non-blocking guard: a caller that finds the interpreter active
+ * receives -1 instead of waiting. On the ESP8266 (Xtensa lx106) the core has
+ * no atomic read-modify-write instruction and the GCC __sync builtins are not
+ * guaranteed to be available, so a plain flag is used there. The ESP8266 runs
+ * a single thread of execution, which makes the flag sufficient to reject a
+ * recursive call from a callback. Everywhere else the guard is atomic.
+ */
+
+static volatile int rule_run_active = 0;
+
+#if defined(ESP8266)
+  #define RULE_RUN_ENTER() (rule_run_active ? 1 : ((rule_run_active = 1), 0))
+  #define RULE_RUN_LEAVE() do { rule_run_active = 0; } while(0)
+#else
+  #define RULE_RUN_ENTER() __sync_lock_test_and_set(&rule_run_active, 1)
+  #define RULE_RUN_LEAVE() __sync_lock_release(&rule_run_active)
+#endif
+
+int8_t rule_run(struct rules_t *obj, uint8_t validate) {
+  if(RULE_RUN_ENTER()) {
+    return -1;
+  }
+
+  int8_t result = rule_run_impl(obj, validate);
+  RULE_RUN_LEAVE();
+  return result;
 }
 
 #ifdef DEBUG
@@ -5161,8 +6595,8 @@ static void print_heap(struct rules_t *obj) {
         /*
          * Correctly restore sign
          */
-        if(val & 0x800000) {
-          val |= 0xFF000000;
+        if(val & RULES_INTEGER_SIGN_BIT) {
+          val |= RULES_INTEGER_SIGN_EXTEND_MASK;
         }
 
         printf("VINTEGER\t%d\n", val);
@@ -5200,7 +6634,9 @@ static void print_varstack(void) {
         if(node->value != NULL) {
           printf("\t%s\n", node->value);
         } else {
+          /* LCOV_EXCL_START*/
           printf("\n");
+          /* LCOV_EXCL_STOP*/
         }
       } break;
       /* LCOV_EXCL_START*/
@@ -5214,6 +6650,7 @@ static void print_varstack(void) {
   }
 }
 
+/* LCOV_EXCL_START*/
 static void print_stack(struct rules_t *obj) {
   uint16_t size = getval(stack->nrbytes), i = 0;
 
@@ -5227,14 +6664,18 @@ static void print_stack(struct rules_t *obj) {
         val |= getval(node->value[0]) << 16;
         val |= getval(node->value[1]) << 8;
         val |= getval(node->value[2]);
+/* LCOV_EXCL_STOP*/
 
         /*
          * Correctly restore sign
          */
-        if(val & 0x800000) {
-          val |= 0xFF000000;
+        /* LCOV_EXCL_START*/
+        if(val & RULES_INTEGER_SIGN_BIT) {
+          val |= RULES_INTEGER_SIGN_EXTEND_MASK;
+        /* LCOV_EXCL_STOP*/
         }
 
+        /* LCOV_EXCL_START*/
         printf("VINTEGER\t%d\n", val);
       } break;
       case VFLOAT: {
@@ -5260,6 +6701,7 @@ static void print_stack(struct rules_t *obj) {
         struct vm_vchar_t *val = (struct vm_vchar_t *)&varstack->buffer[pos];
         printf("VCHAR\t%s\n", val->value);
       } break;
+        /* LCOV_EXCL_STOP*/
       /* LCOV_EXCL_START*/
       default: {
         logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
@@ -5304,6 +6746,12 @@ uint16_t rules_memused(void) {
 }
 #endif
 
+#ifndef ESP8266
+uint16_t rules_test_varstack_nrbytes(void) {
+  return (varstack == NULL) ? 0 : varstack->nrbytes;
+}
+#endif
+
 void rules_gc(struct rules_t ***rules, uint8_t *nrrules) {
   uint16_t i = 0;
 
@@ -5327,8 +6775,10 @@ void rules_gc(struct rules_t ***rules, uint8_t *nrrules) {
       }
       i += sizeof(struct vm_vchar_t)-1;
     }
-    if(varstack->nrbytes > 0 && varstack->buffer != NULL) {
+    if(varstack->buffer != NULL) {
       FREE(varstack->buffer);
+      varstack->buffer = NULL;
+      varstack->bufsize = 0;
     }
     FREE(varstack);
   }
@@ -5337,6 +6787,8 @@ void rules_gc(struct rules_t ***rules, uint8_t *nrrules) {
     stack->bufsize = 0;
     stack->nrbytes = 0;
     stack = NULL;
+    stack_capacity = 0xFFFF;
+    stack_overflow = 0;
   }
 
   varstack = NULL;
@@ -5352,7 +6804,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   uint16_t heapsize = 4, bcsize = 0, varsize = 0, memsize = 0;
   if(varstack == NULL) {
     if((varstack = (struct rule_stack_t *)MALLOC(sizeof(struct rule_stack_t))) == NULL) {
+      /* LCOV_EXCL_START*/
       OUT_OF_MEMORY
+      /* LCOV_EXCL_STOP*/
     }
     memset(varstack, 0, sizeof(struct rule_stack_t));
 #if defined(DEBUG) || defined(COVERALLS)
@@ -5372,6 +6826,17 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
 
   if(getval(((char *)input->payload)[0]) == 0) {
     return 1;
+  }
+
+  /*
+   * Input consisting of whitespace only holds no rule either
+   */
+  {
+    uint16_t skip = 0;
+    lexer_parse_skip_characters((char *)input->payload, newlen, &skip);
+    if(skip >= newlen) {
+      return 1;
+    }
   }
 
   {
@@ -5401,8 +6866,11 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   }
 
   mempool_rule = mempool;
+  uint16_t mempool_rule_checkpoint = mempool_rule->len;
   if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)+1))) == NULL) {
+    /* LCOV_EXCL_START*/
     OUT_OF_MEMORY
+    /* LCOV_EXCL_STOP*/
   }
   (*rules)[*nrrules] = (struct rules_t *)&((unsigned char *)mempool->payload)[mempool->len];
   memset((*rules)[*nrrules], 0, sizeof(struct rules_t));
@@ -5441,7 +6909,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       logprintf_P(F("ERROR: maximum number of 255 variables reached"));
     }
     if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+      /* LCOV_EXCL_START*/
       OUT_OF_MEMORY
+      /* LCOV_EXCL_STOP*/
     }
     mempool_rule->len -= sizeof(struct rules_t);
     (*nrrules)--;
@@ -5483,18 +6953,24 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
   {
     {
       char *a = (char *)input->payload;
+      /*
+       * The bytecode and the heap, and the headers of the heap and the stack.
+       * The headers are written before the rule is parsed, so they may not
+       * overwrite the text of the rule or lie outside of the pool.
+       */
+      uint32_t need = (uint32_t)bcsize + heapsize + 2*sizeof(struct rule_stack_t);
       while(mempool) {
         char *b = (char *)mempool->payload;
         /*
          * Check if input is location inside this mempool
          */
         if(&a[0] >= &b[0] && &a[0] <= &b[mempool->tot_len]) {
-          if((mempool->len+bcsize+heapsize+varsize) >= input->len) {
+          if((mempool->len+need) >= input->len) {
             mempool = mempool->next;
             continue;
           }
         }
-        if((mempool->len+bcsize+heapsize+varsize) >= mempool->tot_len) {
+        if((mempool->len+need) >= mempool->tot_len) {
           mempool = mempool->next;
           continue;
         } else {
@@ -5504,7 +6980,9 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
       if(mempool == NULL) {
         logprintf_P(F("FATAL #%d: ruleset too large, out of memory"), __LINE__);
         if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+          /* LCOV_EXCL_START*/
           OUT_OF_MEMORY
+          /* LCOV_EXCL_STOP*/
         }
         mempool_rule->len -= sizeof(struct rules_t);
         (*nrrules)--;
@@ -5514,6 +6992,10 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
         return -1;
       }
     }
+
+    /* Keep the pool checkpoint so a failed compile can release its reservation. */
+    struct pbuf *mempool_code = mempool;
+    uint16_t mempool_code_checkpoint = mempool_code->len;
 
     setval(obj->bc.bufsize, bcsize);
 
@@ -5530,13 +7012,53 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     mempool->len += heapsize+sizeof(struct rule_stack_t);
 
     stack = (struct rule_stack_t *)&((unsigned char *)mempool->payload)[mempool->len];
+    {
+      /*
+       * The stack lives in the free part of the pool, behind this rule. Stop
+       * before the end of the pool and before the text of the rules that are
+       * still to be parsed when that text is located in this pool.
+       */
+      uint32_t off = (uint32_t)mempool->len + sizeof(struct rule_stack_t);
+      uint32_t end = mempool->tot_len;
+      char *a = (char *)input->payload, *b = (char *)mempool->payload;
+      if(&a[0] >= &b[0] && &a[0] <= &b[mempool->tot_len] && getval(input->tot_len) > newlen) {
+        uint32_t next = (uint32_t)getval(input->len) + newlen;
+        if(next < end) {
+          end = next;
+        }
+      }
+      stack_capacity = (end > off) ? (uint16_t)MIN(end - off, 0xFFFFU) : 0;
+      stack_overflow = 0;
+      if(stack_capacity < max_varstack_size + 2*rule_max_var_bytes()) {
+        /*
+         * The pool holds the rule but leaves less room than the stack needs
+         * at least: the header and the two values that the assignment of a
+         * variable pushes.
+         */
+        logprintf_P(F("FATAL #%d: ruleset too large, out of memory"), __LINE__);
+        mempool_code->len = mempool_code_checkpoint;
+        mempool_rule->len = mempool_rule_checkpoint;
+        if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+          /* LCOV_EXCL_START*/
+          OUT_OF_MEMORY
+          /* LCOV_EXCL_STOP*/
+        }
+        (*nrrules)--;
+#if defined(DEBUG) || defined(COVERALLS)
+        memused = 0;
+#endif
+        return -1;
+      }
+    }
     setval(stack->bufsize, max_varstack_size);
     setval(stack->nrbytes, 4);
     stack->buffer = &((unsigned char *)mempool->payload)[mempool->len+sizeof(struct rule_stack_t)];
 
     if(varsize > 0) {
       if((varstack->buffer = (unsigned char *)REALLOC(varstack->buffer, varstack->bufsize+varsize)) == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY
+        /* LCOV_EXCL_STOP*/
       }
       memset(&varstack->buffer[varstack->bufsize], 0, varsize);
       varstack->bufsize += varsize;
@@ -5552,11 +7074,16 @@ int8_t rule_initialize(struct pbuf *input, struct rules_t ***rules, uint8_t *nrr
     clock_gettime(CLOCK_MONOTONIC, &timestamp.first);
 #endif
     /*LCOV_EXCL_STOP*/
+    uint16_t varstack_checkpoint = getval(varstack->nrbytes);
     if(rule_create((char **)&input->payload, obj) == -1) {
+      varstack_rollback(varstack_checkpoint);
+      mempool_code->len = mempool_code_checkpoint;
+      mempool_rule->len = mempool_rule_checkpoint;
       if((*rules = (struct rules_t **)REALLOC(*rules, sizeof(struct rules_t **)*((*nrrules)))) == NULL) {
+        /* LCOV_EXCL_START*/
         OUT_OF_MEMORY
+        /* LCOV_EXCL_STOP*/
       }
-      mempool_rule->len -= sizeof(struct rules_t);
       (*nrrules)--;
 #if defined(DEBUG) || defined(COVERALLS)
       memused = 0;

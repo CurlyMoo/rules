@@ -61,7 +61,10 @@ void setup() {
     Serial.println("Unittests failed");
     fail = 1;
   }
-
+#ifdef ESP8266
+  Serial.printf("test %d heap %u maxblock %u\n", testnr, ESP.getFreeHeap(), ESP.getMaxFreeBlockSize());
+  delay(3000);
+#endif
 }
 
 void loop() {
@@ -88,6 +91,9 @@ void loop() {
           memset(mempool, 0, MEMPOOL_SIZE);
           if(testnr >= 0) {
             run_test(&testnr, mempool, MEMPOOL_SIZE);
+#ifdef ESP8266
+            Serial.printf("test %d heap %u maxblock %u\n", testnr+1, ESP.getFreeHeap(), ESP.getMaxFreeBlockSize());
+#endif
           }
 #ifdef MMU_SEC_HEAP
         } else {
@@ -96,6 +102,9 @@ void loop() {
           memset((unsigned char *)MMU_SEC_HEAP, 0, MMU_SEC_HEAP_SIZE);
           if(testnr >= 0) {
             run_test(&testnr, (unsigned char *)MMU_SEC_HEAP, MMU_SEC_HEAP_SIZE);
+#ifdef ESP8266
+            Serial.printf("test %d heap %u maxblock %u\n", testnr+1, ESP.getFreeHeap(), ESP.getMaxFreeBlockSize());
+#endif
             testnr += heap;
           }
         }
@@ -116,10 +125,10 @@ void loop() {
           int8_t ret;
         } tests[nrtests] = {
           { { 750, 500 }, { 252, 0 }, {1, 0}, 0 },
-          { { 300, 300 }, { 168, 84 }, {0, 1}, 0 },
-          { { 300, 300 }, { 168, 84 }, {1, 0}, 0 },
-          { { 300, 300 }, { 168, 84 }, {1, 1}, 0 },
-          { { 300, 300 }, { 168, 84 }, {0, 0}, 0 },
+          { { 300, 300 }, { 156, 96 }, {0, 1}, 0 },
+          { { 300, 300 }, { 156, 96 }, {1, 0}, 0 },
+          { { 300, 300 }, { 156, 96 }, {1, 1}, 0 },
+          { { 300, 300 }, { 156, 96 }, {0, 0}, 0 },
           { { 175, 175 }, { 0, 120 }, {0, 0}, -1 }
         };
 

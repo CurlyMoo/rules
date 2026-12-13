@@ -17,6 +17,7 @@
 
 #include "../../common/uint32float.h"
 #include "../../common/log.h"
+#include "../rounding.h"
 #include "../function.h"
 #include "../rules.h"
 
@@ -41,6 +42,12 @@ int8_t rule_function_max_callback(void) {
         y = rules_tofloat(nr);
       } break;
       case VNULL: {
+        /*
+         * NULL is not a number: ignore it, instead of reusing the
+         * value of a previous argument (or 0) as before.
+         */
+        rules_remove(nr--);
+        continue;
       } break;
     }
     rules_remove(nr--);
@@ -52,7 +59,13 @@ int8_t rule_function_max_callback(void) {
     }
   }
 
-  if(modff(x, &z) == 0) {
+  if(a == 0) {
+    /* Only NULL arguments */
+    rules_pushnil();
+    return 0;
+  }
+
+  if(modff(x, &z) == 0 && rules_round_result_fits_int((double)x)) {
 #ifdef DEBUG
     printf("\tmax = %d\n", (int)x);
 #endif

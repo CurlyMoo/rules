@@ -6,13 +6,16 @@
   file, You can obtain one at http://mozilla.org/MPL/2.0/.
 */
 
+#include <stdlib.h>
+
 #ifndef _MEM_H_
 #define _MEM_H_
 
 unsigned int alignedbytes(int v);
 unsigned int alignedbuffer(int v);
 
-#define OUT_OF_MEMORY while(0) { }
+/* Allocation failure is intentionally fatal: callers do not propagate OOM. */
+#define OUT_OF_MEMORY do { abort(); } while(0);
 
 #define STRDUP strdup
 #define REALLOC realloc
