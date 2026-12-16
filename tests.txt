@@ -2861,6 +2861,101 @@ rule: on foo then $z = 5; $z; End
 validate: 123 [1]$z = 5
 run: 123 [1]$z = 5
 
+# The values of a call are assigned to more variables
+rule: if 1 == 1 then $a, $b, $c = split('1, 2, 3', ','); end
+validate: 255 [1]$a = 1[1]$b =  2[1]$c =  3
+run: 255 [1]$a = 1[1]$b =  2[1]$c =  3
+
+rule: if 1 == 1 then $x = 5; $a, $b = split('a-b', '-'); $y = 6; end
+validate: 266 [1]$x = 5[1]$a = a[1]$b = b[1]$y = 6
+run: 266 [1]$x = 5[1]$a = a[1]$b = b[1]$y = 6
+
+# More values than variables: the others are dropped
+rule: if 1 == 1 then $a, $b = split('1,2,3', ','); $c = 7; end
+validate: 257 [1]$a = 1[1]$b = 2[1]$c = 7
+run: 257 [1]$a = 1[1]$b = 2[1]$c = 7
+
+# More variables than values: the others are NULL
+rule: if 1 == 1 then $c = 1; $a, $b, $c = split('x', ','); end
+validate: 205 [1]$c = NULL[1]$a = x[1]$b = NULL
+run: 205 [1]$c = NULL[1]$a = x[1]$b = NULL
+
+# A separator of more characters, and an empty part
+rule: if 1 == 1 then $a, $b, $c = split('a::b::', '::'); end
+validate: 255 [1]$a = a[1]$b = b[1]$c = 
+run: 255 [1]$a = a[1]$b = b[1]$c = 
+
+# The last of the 8 values holds the rest of the string
+rule: if 1 == 1 then $a, $b, $c, $d, $e, $f, $g, $h = split('1,2,3,4,5,6,7,8,9,10', ','); end
+validate: 463 [1]$a = 1[1]$b = 2[1]$c = 3[1]$d = 4[1]$e = 5[1]$f = 6[1]$g = 7[1]$h = 8,9,10
+run: 463 [1]$a = 1[1]$b = 2[1]$c = 3[1]$d = 4[1]$e = 5[1]$f = 6[1]$g = 7[1]$h = 8,9,10
+
+# split of a call and in a block
+rule: if 1 == 1 then if 1 == 1 then $a, $b = split(concat('x,', 'y'), ','); end $c = 1; end
+validate: 272 [1]$a = x[1]$b = y[1]$c = 1
+run: 272 [1]$a = x[1]$b = y[1]$c = 1
+
+# The arguments of split should be strings with a separator
+rule: if 1 == 1 then $a, $b = split(1, ','); $c, $d = split('a,b', ''); $e, $f = split('a,b', 1); end
+validate: 337 [1]$a = NULL[1]$b = NULL[1]$c = NULL[1]$d = NULL[1]$e = NULL[1]$f = NULL
+run: 337 [1]$a = NULL[1]$b = NULL[1]$c = NULL[1]$d = NULL[1]$e = NULL[1]$f = NULL
+
+# An event returns more values
+rule: on foo($a) then $x = $a + 1; $y = $a * 2; $x, $y; end if 1 == 1 then $p, $q = foo(3); end
+validate: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+validate: 259 [1]$a = 3[1]$x = 4[1]$y = 6[2]$p = 4[2]$q = 6
+run: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+run: 259 [1]$a = 3[1]$x = 4[1]$y = 6[2]$p = 4[2]$q = 6
+
+# More values than variables and more variables than values
+rule: on foo($a) then $x = $a + 1; $y = $a * 2; $x, $y; end if 1 == 1 then $p = 0; $p, $q, $r = foo(3); $s = 1; $t, $u = foo(1); end
+validate: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+validate: 371 [1]$a = 1[1]$x = 2[1]$y = 2[2]$p = 4[2]$q = 6[2]$r = NULL[2]$s = 1[2]$t = 2[2]$u = 2
+run: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+run: 371 [1]$a = 1[1]$x = 2[1]$y = 2[2]$p = 4[2]$q = 6[2]$r = NULL[2]$s = 1[2]$t = 2[2]$u = 2
+
+# An event that returns one value or nothing, assigned to more variables
+rule: on foo($a) then $x = $a + 1; $x; end on bar then $z = 1; end if 1 == 1 then $p, $q = foo(3); $r, $s = bar(); end
+validate: 158 [1]$a = NULL[1]$x = NULL
+validate: 209 [2]$z = 1
+validate: 373 [1]$a = 3[1]$x = 4[2]$z = 1[3]$p = 4[3]$q = NULL[3]$r = NULL[3]$s = NULL
+run: 158 [1]$a = NULL[1]$x = NULL
+run: 209 [2]$z = 1
+run: 373 [1]$a = 3[1]$x = 4[2]$z = 1[3]$p = 4[3]$q = NULL[3]$r = NULL[3]$s = NULL
+
+# More values assigned to one variable gives NULL
+rule: on foo($a) then $x = $a + 1; $y = $a * 2; $x, $y; end if 1 == 1 then $p = foo(3); $q = foo(2) + 1; end
+validate: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+validate: 271 [1]$a = 2[1]$x = 3[1]$y = 4[2]$p = NULL[2]$q = NULL
+run: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+run: 271 [1]$a = 2[1]$x = 3[1]$y = 4[2]$p = NULL[2]$q = NULL
+
+# Strings and variables that were not set are returned
+rule: on foo then $s = 'a'; $t = concat($s, 'b'); $s, $t, $u; end if 1 == 1 then $p, $q, $r = foo(); end
+validate: 257 [1]$s = a[1]$t = ab
+validate: 326 [1]$s = a[1]$t = ab[2]$p = a[2]$q = ab[2]$r = NULL
+run: 257 [1]$s = a[1]$t = ab
+run: 326 [1]$s = a[1]$t = ab[2]$p = a[2]$q = ab[2]$r = NULL
+
+# The same variable twice
+rule: if 1 == 1 then $a, $a = split('1,2', ','); end
+validate: 193 [1]$a = 2
+run: 193 [1]$a = 2
+
+# An event that returns a value is the same event for the host
+rule: on foo then $y = 5; $z = 6; $y, $z; end
+validate: 162 [1]$y = 5[1]$z = 6
+run: 162 [1]$y = 5[1]$z = 6
+
+# Events call each other with more values
+rule: on sub1 then $x = 1; $y = 2; $x, $y; end on bar then $p, $q = sub1(); $q, $p; end if 1 == 1 then $r, $s = bar(); end
+validate: 163 [1]$x = 1[1]$y = 2
+validate: 265 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2
+validate: 331 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2[3]$r = 2[3]$s = 1
+run: 163 [1]$x = 1[1]$y = 2
+run: 265 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2
+run: 331 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2[3]$r = 2[3]$s = 1
+
 fail: 1
 
 rule:  
@@ -3928,6 +4023,75 @@ validate: 0 ~
 run: 0 ~
 
 rule: on foo then $a; 5; end
+validate: 0 ~
+run: 0 ~
+
+# More variables in front of a '=' need a call, and the variables in front of a ';' are only the end of an `on` block
+rule: $a, $b = 1;
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b = $c; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b = max(1, 2) + 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b = foo(1), 2; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b + 1 = split('a', 'b'); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, = split('a', 'b'); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then , $a = split('a', 'b'); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $a, $b; $c = 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then if 1 == 1 then $a, $b; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then if $a, $b then $c = 1; end end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a, $b = (split('a', 'b')); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a $b = split('a', 'b'); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $c = split('a, b', ',', 'x'), 1; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $a, 5; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $a, $b = 1, 2; end
 validate: 0 ~
 run: 0 ~
 

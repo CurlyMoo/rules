@@ -252,6 +252,25 @@ end
 
 The call of an event as a statement, `double(4);`, drops the return value. An event that is started by the host has no caller, so its return value is dropped as well.
 
+An event can return more values, as in Python: write more variables in front of the last `;`. Those values can be assigned to more variables, which is only possible with the call of a function or an event on the right hand side:
+
+```
+on minmax($a, $b) then
+   $low = min($a, $b);
+   $high = max($a, $b);
+   $low, $high;
+end
+```
+
+```
+on bar then
+   $l, $h = minmax(5, 3);
+   $x, $y, $z = split('1,2,3', ',');
+end
+```
+
+The variables take the values in order. A variable without a value gets `NULL` and values without a variable are dropped. Used anywhere else, for example `$a = minmax(5, 3);`, an event or function with more values gives `NULL`.
+
 ### Functions
 
 A function is written by using the function name followed by at least one opening and closing parenthesis.
@@ -782,9 +801,9 @@ The `OP_JMP` is the only opcode that allows us to jump to other (forward) locati
 - `OP_PUSH`: Pushes heap values on the stack to be used as function parameters
   - 1 Location on the heap which is pushed on top of the stack (value < 0, 3 is 0) | Location on the varstack which is pushed on top of the stack (value 1 - 255, 3 is 1)[^1] / 3 A 1 if 1 is a location on the varstack, otherwise 0
 - `OP_CALL`: Calls an internal function or external event
-  - 1 Heap location to store the result / 2 Function index (0 - 255), or the location of the name of the event on the varstack (0 - 254) / 3 A 0 if this is an internal function, 1 if this is an external event
+  - 1 Heap location to store the result / 2 Function index (0 - 255), or the location of the name of the event on the varstack (0 - 254) / 3 A 0 if this is an internal function, 1 if this is an external event. Bit 1 (+2) is set when the values of the call are assigned to more variables: they stay on the stack for the `OP_SETVAL`s behind the call, that take the first value left (their `b` is 0)
 - `OP_CLEAR`: Fully clears the stack. When a function or event call doesn't result in setting a variable, this additional opcode is called to still clear the stack.
-- `OP_RET`: Defines the end of the bytecode / 1 The number of return values of the event on the top of the stack (0 or 1)
+- `OP_RET`: Defines the end of the bytecode / 1 The number of return values of the event on the top of the stack
 
 [^1]: The actual location on the varstack is: `(value - 1) * sizeof(struct vm_vchar_t)`
 

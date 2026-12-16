@@ -888,7 +888,7 @@ static uint16_t varstack_add(char **text, uint16_t start, uint16_t len, uint8_t 
   struct vm_vchar_t *value = (struct vm_vchar_t *)&varstack->buffer[a];
 
 #ifdef DEBUG
-  assert(a/sizeof(struct vm_vchar_t *) <= UINT8_MAX);
+  assert(a/sizeof(struct vm_vchar_t) <= UINT8_MAX);
 #endif
 
   i = varstack_find(text, start, len);
@@ -1006,6 +1006,8 @@ static int8_t rule_prepare(char **text,
    */
   uint32_t else_seen = 0;
   uint8_t ctx = 0, do_clear = 1;
+  /* The variables at the start of a statement, see the variable token */
+  uint8_t lst_cnt = 0, lst_open = 0, lst_unseen = 0;
   /*
    * The operators on the top level of the condition of an `if`: 0 is none, 1 only
    * arithmetic ones ("if $a + $b then"), 2 at least one comparison or logical
@@ -1504,6 +1506,7 @@ static int8_t rule_prepare(char **text,
       nrtokens++;
       pos+=4;
       setval((*text)[tpos], TTHEN); tpos++;
+      lst_open = 0;
       ctx = TTHEN;
     } else if(tolower(current) == 'e' && tolower(next) == 'n' &&
               pos+2 < *len && tolower(getval((*text)[pos+2])) == 'd' &&
@@ -1623,12 +1626,38 @@ static int8_t rule_prepare(char **text,
       pos++;
       mmu_set_uint8(&(*text)[tpos], TASSIGN); tpos++;
 
+      if(lst_open == 1 && lst_cnt > 1) {
+        /*
+         * "$a, $b = foo();": no value is pushed for the commas, the variables
+         * take the values from the stack, and an OP_CLEAR drops what is left.
+         */
+        *bcsize = *bcsize + sizeof(struct vm_top_t) - (lst_cnt-1)*sizeof(struct vm_top_t);
+        *heapsize -= (lst_cnt-1)*sizeof(struct vm_vnull_t);
+      }
+      lst_open = 0;
       ctx = TASSIGN;
       do_clear = 0;
     } else if(current == ';') {
       nrtokens++;
       pos++;
       setval((*text)[tpos], TSEMICOLON); tpos++;
+      if(lst_open == 1) {
+        /*
+         * Only variables in front of the ';', the return value(s) of an event when
+         * the `end` follows: OP_GETVAL and OP_PUSH for each of them and a temporary
+         * slot in the heap instead of the OP_SETVAL.
+         */
+        uint16_t e = pos;
+        while(e < *len && isspace(getval((*text)[e]))) { e++; }
+        if((*len - e) >= 3 && tolower(getval((*text)[e])) == 'e' &&
+           tolower(getval((*text)[e+1])) == 'n' && tolower(getval((*text)[e+2])) == 'd' &&
+           lexer_keyword_end((*text), *len, e+3)) {
+          *bcsize += sizeof(struct vm_top_t);
+          *heapsize = *heapsize + sizeof(struct vm_vnull_t) - lst_unseen*sizeof(struct vm_vnull_t);
+        }
+        lst_open = 0;
+        do_clear = 0;
+      }
       if(do_clear == 1) {
         *bcsize += sizeof(struct vm_top_t);
 #ifdef DEBUG
@@ -1733,7 +1762,6 @@ static int8_t rule_prepare(char **text,
         /*
          * Check for double vars
          */
-        const uint16_t textlen = *len;
         {
           uint16_t y = 0, start = 0, len = 0;
           uint8_t type = 0, match = 0;
@@ -1844,24 +1872,20 @@ static int8_t rule_prepare(char **text,
           }
           if(ctx == TTHEN || ctx == TSEMICOLON) {
             /*
-             * A variable followed by `; end` is the return value of an event:
-             * OP_GETVAL into a temporary heap slot and OP_PUSH of that slot,
-             * instead of an assignment.
+             * The variables at the start of a statement: "$a = 1;", "$a, $b = foo();"
+             * or the return value(s) of an event "$a, $b; end". What they cost is
+             * settled at the '=' or at the ';'.
              */
-            uint16_t e = pos+len1;
-            while(e < textlen && isspace(getval((*text)[e]))) { e++; }
-            if(e < textlen && getval((*text)[e]) == ';') {
-              e++;
-              while(e < textlen && isspace(getval((*text)[e]))) { e++; }
-              if((textlen - e) >= 3 && tolower(getval((*text)[e])) == 'e' &&
-                 tolower(getval((*text)[e+1])) == 'n' && tolower(getval((*text)[e+2])) == 'd' &&
-                 lexer_keyword_end((*text), textlen, e+3)) {
-                do_clear = 0;
-                *bcsize += sizeof(struct vm_top_t);
-                if(match != 0) {
-                  *heapsize += sizeof(struct vm_vnull_t);
-                }
-              }
+            if(lst_open == 0) {
+              lst_open = 1;
+              lst_cnt = 0;
+              lst_unseen = 0;
+            }
+            if(lst_cnt < UINT8_MAX) {
+              lst_cnt++;
+            }
+            if(match == 0 && lst_unseen < UINT8_MAX) {
+              lst_unseen++;
             }
           }
         }
@@ -3976,6 +4000,8 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
   uint16_t start = 0, len = 0, pos = 0, ret = 0, val = 0;
   uint16_t loop = 1, paren[2] = { 0 };
   uint8_t type = 0, go = 0, mathcnt = 0, depth = 1, nrret = 0;
+  /* The token of the call whose values are assigned to more variables, or -1 */
+  int32_t multi_call = -1;
   int32_t if_pos = -1;
 
 #ifdef DEBUG
@@ -4014,6 +4040,8 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
     uint8_t paren_depth = 0;
     uint32_t paren_call = 0;
     uint8_t in_header = 0;
+    int32_t lhs_first = -1, lhs_last = -1;
+    uint8_t lhs_after = 0;
     while(lexer_peek(text, pos, &type, &start, &len) >= 0) {
       if(pos == 0 && type == TEVENT) {
         in_header = 1;
@@ -4143,26 +4171,77 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             } break;
           }
         }
-        if(prev == TVAR && (pos == 1 || prevprev == TTHEN || prevprev == TSEMICOLON || prevprev == TELSE || prevprev == TEND) && type != TASSIGN) {
+        if(type == TVAR && (prev == TTHEN || prev == TSEMICOLON || prev == TELSE || prev == TEND)) {
           /*
-           * A variable as the last statement of an `on` block is the return
-           * value of that event: "on foo($a) then ...; $a; end"
+           * A statement that starts with a variable is an assignment, "$a = 1;",
+           * an assignment of the values of a call, "$a, $b = foo();", or, as
+           * last statement of an `on` block, the return value(s) of the event:
+           * "$a;" or "$a, $b;".
            */
-          uint8_t ft = 0, nt = 0;
-          uint16_t fs = 0, fl = 0;
-          int8_t isret = 0;
-          if(type == TSEMICOLON && blocks == 1 && pos > 1 &&
-             lexer_peek(text, 0, &ft, &fs, &fl) >= 0 && ft == TEVENT &&
-             lexer_peek(text, pos+1, &nt, &fs, &fl) >= 0 && nt == TEND) {
-            isret = 1;
+          lhs_first = pos;
+          lhs_last = pos;
+          lhs_after = 0;
+          {
+            uint8_t t1 = 0, t2 = 0;
+            uint16_t s1 = 0, l1 = 0;
+            uint16_t i = pos;
+            while(lexer_peek(text, i+1, &t1, &s1, &l1) >= 0 && t1 == TCOMMA &&
+                  lexer_peek(text, i+2, &t2, &s1, &l1) >= 0 && t2 == TVAR) {
+              i += 2;
+            }
+            lhs_last = i;
+            if(lexer_peek(text, i+1, &t1, &s1, &l1) >= 0) {
+              lhs_after = t1;
+            }
           }
-          if(isret == 0) {
+          int8_t lhs_ok = 0;
+          if(lhs_after == TASSIGN) {
+            lhs_ok = 1;
+            if(lhs_last > lhs_first) {
+              /* More variables: the right hand side is one call, "$a, $b = foo(1);" */
+              uint8_t t1 = 0;
+              uint16_t s1 = 0, l1 = 0;
+              uint16_t i = lhs_last+2;
+              lhs_ok = 0;
+              if(lexer_peek(text, i, &t1, &s1, &l1) >= 0 && (t1 == TFUNCTION || t1 == TEVENT) &&
+                 lexer_peek(text, i+1, &t1, &s1, &l1) >= 0 && t1 == LPAREN) {
+                uint16_t depth = 0;
+                i++;
+                while(lexer_peek(text, i, &t1, &s1, &l1) >= 0) {
+                  if(t1 == LPAREN) {
+                    depth++;
+                  } else if(t1 == RPAREN) {
+                    depth--;
+                    if(depth == 0) {
+                      break;
+                    }
+                  }
+                  i++;
+                }
+                if(lexer_peek(text, i+1, &t1, &s1, &l1) >= 0 && t1 == TSEMICOLON) {
+                  lhs_ok = 1;
+                }
+              }
+              if(lhs_ok == 0) {
+                logprintf_P(F("ERROR: Only the call of a function or event can be assigned to more variables (%d)"), pos);
+                return -1;
+              }
+            }
+          } else if(lhs_after == TSEMICOLON) {
+            uint8_t ft = 0, nt = 0;
+            uint16_t fs = 0, fl = 0;
+            if(blocks == 1 && pos > 1 &&
+               lexer_peek(text, 0, &ft, &fs, &fl) >= 0 && ft == TEVENT &&
+               lexer_peek(text, lhs_last+2, &nt, &fs, &fl) >= 0 && nt == TEND) {
+              lhs_ok = 1;
+            }
+          }
+          if(lhs_ok == 0) {
             logprintf_P(F("ERROR: Expected '=' after a variable at the start of a statement (%d)"), pos);
             return -1;
           }
         }
-        if(type == TASSIGN &&
-           !(prev == TVAR && (pos == 1 || prevprev == TTHEN || prevprev == TSEMICOLON || prevprev == TELSE || prevprev == TEND))) {
+        if(type == TASSIGN && !(prev == TVAR && lhs_last >= 0 && pos == (uint16_t)lhs_last+1 && lhs_after == TASSIGN)) {
           /* An assignment is only valid directly after the variable at the start of a statement. */
           logprintf_P(F("ERROR: Unexpected '=' (%d)"), pos);
           return -1;
@@ -4242,7 +4321,9 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           paren_depth--;
         }
       } else if(type == TCOMMA) {
-        if(paren_depth == 0 || (paren_call & (1UL << (paren_depth-1))) == 0) {
+        if(paren_depth == 0 && lhs_first >= 0 && (int32_t)pos > lhs_first && (int32_t)pos < lhs_last) {
+          /* a comma between the variables of "$a, $b = foo();" */
+        } else if(paren_depth == 0 || (paren_call & (1UL << (paren_depth-1))) == 0) {
           logprintf_P(F("ERROR: Unexpected ',' outside a function call"));
           return -1;
         }
@@ -4999,25 +5080,47 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
         }
 
         /*
-         * The last statement of an `on` block that is only a variable is the
-         * return value of the event: "$a;" before the final `end`.
+         * A statement that starts with more variables: the last statement of an
+         * `on` block, "$a, $b;", returns their values and "$a, $b = foo();" assigns
+         * the values of a call.
          */
         if(type == TVAR) {
           uint8_t nt = 0, nt2 = 0;
-          uint16_t ns = 0, nl = 0;
-          if(lexer_peek(text, pos+1, &nt, &ns, &nl) >= 0 && nt == TSEMICOLON &&
-             lexer_peek(text, pos+2, &nt2, &ns, &nl) >= 0 && nt2 == TEND) {
-            uint16_t c = varstack_add(text, start+1, len, 1);
+          uint16_t ns = 0, nl = 0, last = pos;
+          while(lexer_peek(text, last+1, &nt, &ns, &nl) >= 0 && nt == TCOMMA &&
+                lexer_peek(text, last+2, &nt2, &ns, &nl) >= 0 && nt2 == TVAR) {
+            last += 2;
+          }
+          if(lexer_peek(text, last+1, &nt, &ns, &nl) >= 0 && nt == TSEMICOLON &&
+             lexer_peek(text, last+2, &nt2, &ns, &nl) >= 0 && nt2 == TEND) {
+            /*
+             * The lexer only accepts this behind the last statement of an `on` block:
+             * the variables are the return value(s) of the event.
+             */
             mathcnt = 0;
-            uint8_t a = ++mathcnt;
-            bc_parent(obj, OP_GETVAL, a, c/sizeof(struct vm_vchar_t), 0);
-            bc_parent(obj, OP_PUSH, a, 0, VM_VALUE_HEAP);
+            nrret = 0;
+            for(uint16_t i=pos;i<=last;i+=2) {
+              if(lexer_peek(text, i, &nt, &ns, &nl) < 0) {
+                /* LCOV_EXCL_START*/
+                logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+                return -1;
+                /* LCOV_EXCL_STOP*/
+              }
+              uint16_t c = varstack_add(text, ns+1, nl, 1);
+              uint8_t a = ++mathcnt;
+              bc_parent(obj, OP_GETVAL, a, c/sizeof(struct vm_vchar_t), 0);
+              bc_parent(obj, OP_PUSH, a, 0, VM_VALUE_HEAP);
+              nrret++;
+            }
             mathcnt = 0;
-            nrret = 1;
-            pos += 2;
+            pos = last+2;
             go = TEND;
             ret = TIF;
             continue;
+          } else if(last > pos) {
+            /* "$a, $b = foo();", the values are assigned behind the call, at the ';' */
+            multi_call = last+2;
+            pos = last;
           }
         }
 
@@ -5059,7 +5162,32 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             if(lexer_peek(text, pos-1, &prevtype, &prevstart, &prevlen) >= 0 && prevtype == TSTRING) {
               valtype = VM_VALUE_STRING;
             }
-            uint16_t b = bc_parent(obj, OP_SETVAL, a/sizeof(struct vm_vchar_t), val, valtype);
+            uint16_t b = 0;
+            if(multi_call >= 0) {
+              /*
+               * The values of the call are on the stack, every variable takes the
+               * first one that is left (b is 0), or NULL when there are no more. An
+               * OP_CLEAR drops the values that are left.
+               */
+              uint16_t j = tmp-1;
+              while(j >= 2 && lexer_peek(text, j-1, &type, &start, &len) >= 0 && type == TCOMMA) {
+                j -= 2;
+              }
+              for(;j<tmp;j+=2) {
+                if(lexer_peek(text, j, &type, &start, &len) < 0) {
+                  /* LCOV_EXCL_START*/
+                  logprintf_P(F("FATAL: Internal error in %s #%d"), __FUNCTION__, __LINE__);
+                  return -1;
+                  /* LCOV_EXCL_STOP*/
+                }
+                uint16_t v = varstack_add(text, start+1, len, 1);
+                bc_parent(obj, OP_SETVAL, v/sizeof(struct vm_vchar_t), 0, VM_VALUE_HEAP);
+              }
+              b = bc_parent(obj, OP_CLEAR, 0, 0, 0);
+              multi_call = -1;
+            } else {
+              b = bc_parent(obj, OP_SETVAL, a/sizeof(struct vm_vchar_t), val, valtype);
+            }
             int32_t c = bc_before(b);
             if(c >= 0 && gettype(obj->bc.buffer[c]) != OP_GETVAL) {
               mathcnt = 0;
@@ -5145,12 +5273,12 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             if(type == TEVENT) {
               if(in_child > 0) {
                 uint16_t idx = varstack_add(text, start+1, len, 1);
-                bc_parent(obj, OP_CALL, ++mathcnt, idx/sizeof(struct vm_vchar_t), 1);
+                bc_parent(obj, OP_CALL, ++mathcnt, idx/sizeof(struct vm_vchar_t), (in_child == multi_call) ? 3 : 1);
                 val = mathcnt;
               }
             } else {
               uint8_t var = getval((*text)[start+1]);
-              bc_parent(obj, OP_CALL, ++mathcnt, var, 0);
+              bc_parent(obj, OP_CALL, ++mathcnt, var, (in_child == multi_call) ? 2 : 0);
               val = mathcnt;
             }
 
@@ -6485,7 +6613,13 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     int16_t a = vm_val_pos((int8_t)getval(node->a));
     /* b is the index of a function or the position of an event in the variable stack */
     uint16_t b = (uint8_t)getval(node->b);
-    uint16_t c = (int8_t)getval(node->c);
+    /*
+     * Bit 0 of c tells a function (0) from an event (1). Bit 1 is set when the
+     * values of the call are assigned to more variables: they stay on the
+     * stack for the OP_SETVALs that follow.
+     */
+    uint16_t c = (int8_t)getval(node->c) & 1;
+    uint8_t keep = ((int8_t)getval(node->c) & 2) ? 1 : 0;
 
 #if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) > 0) {
@@ -6494,7 +6628,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       return -1;
       /* LCOV_EXCL_STOP*/
     }
-    if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 1) {
+    if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 3) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6526,7 +6660,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
        * used to tell the two apart: the result of the first call of a rule,
        * for example "$s = concat('x', 'y');", was dropped.
        */
-      if(rules_gettop() == 1 && (int8_t)getval(node->a) != 0) {
+      if(keep == 0 && rules_gettop() == 1 && (int8_t)getval(node->a) != 0) {
         if(vm_store_result(obj, a) < 0) {
           /* LCOV_EXCL_START*/
           return -1;
@@ -6624,7 +6758,9 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
        * the position to continue at.
        */
       struct vm_top_t *call = (struct vm_top_t *)&obj->bc.buffer[pos-sizeof(struct vm_top_t)];
-      if((int8_t)getval(call->a) != 0) {
+      if(((int8_t)getval(call->c) & 2) != 0) {
+        /* The values stay on the stack for the variables that are assigned */
+      } else if((int8_t)getval(call->a) != 0) {
         if(nrret == 1) {
           if(vm_store_result(obj, vm_val_pos((int8_t)getval(call->a))) < 0) {
             /* LCOV_EXCL_START*/
