@@ -232,6 +232,26 @@ on bar($a, $b, $c) then
 end
 ```
 
+An event can return a value. When the last statement of an `on` block is only a variable, the value of that variable is the return value of the event. The call of the event is then a value like the call of a function: it can be assigned, used in a calculation, as a condition or as an argument of a function. An event that doesn't end with a variable returns `NULL`, and so does an event of which the variable was never set. Only a variable directly before the final `end` of an `on` block is a return value, in any other place a variable is not a statement.
+
+```
+on double($a) then
+   $b = $a * 2;
+   $b;
+end
+```
+
+```
+on bar then
+   $c = double(4) + 1;
+   if double($c) > 10 then
+      $d = max(double(1), 3);
+   end
+end
+```
+
+The call of an event as a statement, `double(4);`, drops the return value. An event that is started by the host has no caller, so its return value is dropped as well.
+
 ### Functions
 
 A function is written by using the function name followed by at least one opening and closing parenthesis.
@@ -764,7 +784,7 @@ The `OP_JMP` is the only opcode that allows us to jump to other (forward) locati
 - `OP_CALL`: Calls an internal function or external event
   - 1 Heap location to store the result / 2 Function index (0 - 255), or the location of the name of the event on the varstack (0 - 254) / 3 A 0 if this is an internal function, 1 if this is an external event
 - `OP_CLEAR`: Fully clears the stack. When a function or event call doesn't result in setting a variable, this additional opcode is called to still clear the stack.
-- `OP_RET`: Defines the end of the bytecode
+- `OP_RET`: Defines the end of the bytecode / 1 The number of return values of the event on the top of the stack (0 or 1)
 
 [^1]: The actual location on the varstack is: `(value - 1) * sizeof(struct vm_vchar_t)`
 

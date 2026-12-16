@@ -1391,7 +1391,12 @@ static int test_varstack_rollback_edge_case(void) {
   uint16_t before = rules_test_varstack_nrbytes();
   uint16_t pool_before = mem.len;
 
-  char bad[] = "if 1 == 1 then $rollbackprobe = foo(); end";
+  /* A block that is too long is only refused when the end of the block is parsed */
+  char bad[8192] = "if 1 == 1 then";
+  for(int n = 0; n < 300; n++) {
+    strcat(bad, " $rollbackprobe = 1;");
+  }
+  strcat(bad, " end");
   memset(&input, 0, sizeof(input));
   input.payload = bad;
   input.tot_len = strlen(bad);

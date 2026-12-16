@@ -2752,6 +2752,115 @@ rule: on bar($b) then $z = max($vaa, $vab, $vac, $vad, $vae, $vaf, $vag, $vah, $
 validate: 7630 [1]$b = NULL[1]$z = NULL
 run: 7630 [1]$b = NULL[1]$z = NULL
 
+# A string is returned
+rule: on foo($a) then $s = concat($a, 'x'); $s; end if 1 == 1 then $r = foo('ab'); end
+validate: 196 [1]$a = NULL[1]$s = NULLx
+validate: 262 [1]$a = ab[1]$s = abx[2]$r = abx
+run: 196 [1]$a = NULL[1]$s = NULLx
+run: 262 [1]$a = ab[1]$s = abx[2]$r = abx
+
+# A returned value takes part in a calculation
+rule: on foo($a) then $m = $a * 2; $m; end if 1 == 1 then $r = foo(3) + 1; end
+validate: 158 [1]$a = NULL[1]$m = NULL
+validate: 217 [1]$a = 3[1]$m = 6[2]$r = 7
+run: 158 [1]$a = NULL[1]$m = NULL
+run: 217 [1]$a = 3[1]$m = 6[2]$r = 7
+
+# A float is returned
+rule: on foo($a) then $m = $a / 4; $m; end if 1 == 1 then $r = foo(3); end
+validate: 158 [1]$a = NULL[1]$m = NULL
+validate: 213 [1]$a = 3[1]$m = 0.75[2]$r = 0.75
+run: 158 [1]$a = NULL[1]$m = NULL
+run: 213 [1]$a = 3[1]$m = 0.75[2]$r = 0.75
+
+# An event as condition, compared and as single condition, with and without parentheses
+rule: on foo($a) then $m = $a; $m; end if foo(2) == 2 then $r = 1; else $r = 2; end
+validate: 150 [1]$a = NULL[1]$m = NULL
+validate: 221 [1]$a = 2[1]$m = 2[2]$r = 2
+run: 150 [1]$a = NULL[1]$m = NULL
+run: 221 [1]$a = 2[1]$m = 2[2]$r = 1
+
+rule: on foo($a) then $m = $a; $m; end if foo(1) then $r = 1; end if foo(0) then $q = 1; else $q = 2; end
+validate: 150 [1]$a = NULL[1]$m = NULL
+validate: 209 [1]$a = 1[1]$m = 1[2]$r = 1
+validate: 284 [1]$a = 0[1]$m = 0[3]$q = 2
+run: 150 [1]$a = NULL[1]$m = NULL
+run: 209 [1]$a = 1[1]$m = 1[2]$r = 1
+run: 284 [1]$a = 0[1]$m = 0[3]$q = 2
+
+rule: on foo($a) then $m = $a; $m; end if 1 == 1 then if(foo(1)) then $r = 1; end if((foo(0))) then $q = 1; end end
+validate: 150 [1]$a = NULL[1]$m = NULL
+validate: 260 [1]$a = 0[1]$m = 0[2]$r = 1[2]$q = 1
+run: 150 [1]$a = NULL[1]$m = NULL
+run: 260 [1]$a = 0[1]$m = 0[2]$r = 1
+
+rule: on foo($a) then $m = $a; $m; end if 1 == 2 then $r = 1; elseif(foo(1)) then $r = 2; end
+validate: 150 [1]$a = NULL[1]$m = NULL
+validate: 229 [1]$a = 1[1]$m = 1[2]$r = 2
+run: 150 [1]$a = NULL[1]$m = NULL
+run: 229 [1]$a = 1[1]$m = 1[2]$r = 2
+
+# An event without arguments as condition
+rule: on foo then $m = 1; $m; end if foo() then $r = 1; end
+validate: 123 [1]$m = 1
+validate: 186 [1]$m = 1[2]$r = 1
+run: 123 [1]$m = 1
+run: 186 [1]$m = 1[2]$r = 1
+
+# An event as argument of a function
+rule: on foo($a) then $m = $a; $m; end if 1 == 1 then $r = max(foo(3), 5); $q = max(7, foo(4)); end
+validate: 150 [1]$a = NULL[1]$m = NULL
+validate: 280 [1]$a = 4[1]$m = 4[2]$r = 5[2]$q = 7
+run: 150 [1]$a = NULL[1]$m = NULL
+run: 280 [1]$a = 4[1]$m = 4[2]$r = 5[2]$q = 7
+
+# An event that returns nothing returns NULL
+rule: on foo($a) then $m = $a; end if 1 == 1 then $r = foo(3); end
+validate: 138 [1]$a = NULL[1]$m = NULL
+validate: 213 [1]$a = 3[1]$m = 3[2]$r = NULL
+run: 138 [1]$a = NULL[1]$m = NULL
+run: 213 [1]$a = 3[1]$m = 3[2]$r = NULL
+
+# The variable of the return value was never set
+rule: on foo then $q = 1; $z; end if 1 == 1 then $r = foo(); end
+validate: 142 [1]$q = 1
+validate: 205 [1]$q = 1[2]$r = NULL
+run: 142 [1]$q = 1
+run: 205 [1]$q = 1[2]$r = NULL
+
+# The value of a call that is a statement is dropped
+rule: on foo($a) then $m = $a; $m; end if 1 == 1 then foo(3); $r = 1; end
+validate: 150 [1]$a = NULL[1]$m = NULL
+validate: 217 [1]$a = 3[1]$m = 3[2]$r = 1
+run: 150 [1]$a = NULL[1]$m = NULL
+run: 217 [1]$a = 3[1]$m = 3[2]$r = 1
+
+# An event that returns the value of another event
+rule: on sub1 then $x = 2; $x; end on bar then $y = sub1() + 1; $y; end if 1 == 1 then $r = bar(); end
+validate: 124 [1]$x = 2
+validate: 211 [1]$x = 2[2]$y = 3
+validate: 266 [1]$x = 2[2]$y = 3[3]$r = 3
+run: 124 [1]$x = 2
+run: 211 [1]$x = 2[2]$y = 3
+run: 266 [1]$x = 2[2]$y = 3[3]$r = 3
+
+# The return value is the value at the end of the event
+rule: on foo($a) then $m = $a; if $a > 1 then $m = 10; end $m; end if 1 == 1 then $r = foo(1); $q = foo(2); end
+validate: 170 [1]$a = NULL[1]$m = 10
+validate: 244 [1]$a = 2[1]$m = 10[2]$r = 10[2]$q = 10
+run: 170 [1]$a = NULL[1]$m = NULL
+run: 244 [1]$a = 2[1]$m = 10[2]$r = 1[2]$q = 10
+
+# An event that returns a value is also started by the host, the value is dropped
+rule: on foo then $z = 5; $z; end
+validate: 123 [1]$z = 5
+run: 123 [1]$z = 5
+
+# The keywords are not case sensitive
+rule: on foo then $z = 5; $z; End
+validate: 123 [1]$z = 5
+run: 123 [1]$z = 5
+
 fail: 1
 
 rule:  
@@ -2971,10 +3080,6 @@ validate: 0 ~
 run: 0 ~
 
 rule: if 1 == 1 then $a = round(); end
-validate: 0 ~
-run: 0 ~
-
-rule: if foo() then $a = 1; end
 validate: 0 ~
 run: 0 ~
 
@@ -3730,19 +3835,6 @@ rule: if 1 == 1 then if 2 == 2 then $a = 1; else $a = 2; else $a = 3; end end
 validate: 0 ~
 run: 0 ~
 
-# The call of an event is no condition, with or without space behind the `if`
-rule: if 1 == 1 then if(foo($a)) then $a = 5; end end
-validate: 0 ~
-run: 0 ~
-
-rule: if 1 == 1 then if((foo($a))) then $a = 5; end end
-validate: 0 ~
-run: 0 ~
-
-rule: if 1 == 1 then $a = 1; elseif(foo($a)) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
 # A string is no condition. The group around it, with a ')' or a quote in the string,
 # has to be read to its end before the rule is refused.
 rule: if (concat('a)', 'b')) then $a = 1; end
@@ -3806,66 +3898,36 @@ rule: if 1 == 1 then if concat('a', 'b') then $a = 1; end end
 validate: 0 ~
 run: 0 ~
 
-# A call of an event has no value. The parentheses stay when they only hold a part of the condition.
-rule: if 1 == 1 then if (foo($a) + 1) == 2 then $a = 5; end end
+# Only a variable as the last statement of an `on` block is a return value
+rule: on foo then $a = 1; $a; $b = 2; end
 validate: 0 ~
 run: 0 ~
 
-rule: if 1 == 1 then if ((foo($a) + 1)) == 2 then $a = 5; end end
+rule: if 1 == 1 then $a; end
 validate: 0 ~
 run: 0 ~
 
-rule: if 1 == 1 then if (foo($a)) + 1 == 2 then $a = 5; end end
+rule: on foo then if 1 == 1 then $a; end end
 validate: 0 ~
 run: 0 ~
 
-rule: if 1 == 2 then $a = 1; elseif (foo($a) + 1) == 2 then $a = 5; end
+rule: on foo then $a = 1; $a; $a; end
 validate: 0 ~
 run: 0 ~
 
-
-rule: if 1 == foo($a) then $a = 5; end
+rule: on foo then if 1 == 1 then $a = 1; end $a; $b; end
 validate: 0 ~
 run: 0 ~
 
-rule: if 1 == (foo($a)) then $a = 5; end
+rule: $a; end
 validate: 0 ~
 run: 0 ~
 
-rule: if 1 == 1 then $a = 1; elseif 1 == foo($a) then $a = 5; end
+rule: on foo then 5; end
 validate: 0 ~
 run: 0 ~
 
-# A call of an event has no value, also not as an argument of a function
-rule: if max(foo($a)) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if max(foo()) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if max(1, foo($a)) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if max(foo($a), 1) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if round(foo($a)) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if max(foo(1)) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if max(max(foo($a))) then $a = 5; end
-validate: 0 ~
-run: 0 ~
-
-rule: if 1 == 2 then $a = 1; elseif max(foo($a)) then $a = 5; end
+rule: on foo then $a; 5; end
 validate: 0 ~
 run: 0 ~
 
