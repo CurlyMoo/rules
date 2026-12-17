@@ -4095,6 +4095,31 @@ rule: on foo then $a, $b = 1, 2; end
 validate: 0 ~
 run: 0 ~
 
+# A call at the start of a statement ends with ';', a group of one character is a number
+rule: if 1 == 1 then max(1) * 3; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $m = 1; $m; end if 1 == 5 then $y = 3; else foo() * 3 - 9; end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $m = 1; $m(;)end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $m = 1; $m(;) end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $m = (a); end
+validate: 0 ~
+run: 0 ~
+
+rule: on foo then $m = 1; $mmax(;) end
+validate: 0 ~
+run: 0 ~
+
 # More than 255 variables is refused
 rule: on bar($b) then $z = max($vaa, $vab, $vac, $vad, $vae, $vaf, $vag, $vah, $vai, $vaj, $vak, $val, $vam, $van, $vao, $vap, $vaq, $var, $vas, $vat, $vau, $vav, $vaw, $vax, $vay, $vaz, $vba, $vbb, $vbc, $vbd, $vbe, $vbf); $z = max($vbg, $vbh, $vbi, $vbj, $vbk, $vbl, $vbm, $vbn, $vbo, $vbp, $vbq, $vbr, $vbs, $vbt, $vbu, $vbv, $vbw, $vbx, $vby, $vbz, $vca, $vcb, $vcc, $vcd, $vce, $vcf, $vcg, $vch, $vci, $vcj, $vck, $vcl); $z = max($vcm, $vcn, $vco, $vcp, $vcq, $vcr, $vcs, $vct, $vcu, $vcv, $vcw, $vcx, $vcy, $vcz, $vda, $vdb, $vdc, $vdd, $vde, $vdf, $vdg, $vdh, $vdi, $vdj, $vdk, $vdl, $vdm, $vdn, $vdo, $vdp, $vdq, $vdr); $z = max($vds, $vdt, $vdu, $vdv, $vdw, $vdx, $vdy, $vdz, $vea, $veb, $vec, $ved, $vee, $vef, $veg, $veh, $vei, $vej, $vek, $vel, $vem, $ven, $veo, $vep, $veq, $ver, $ves, $vet, $veu, $vev, $vew, $vex); $z = max($vey, $vez, $vfa, $vfb, $vfc, $vfd, $vfe, $vff, $vfg, $vfh, $vfi, $vfj, $vfk, $vfl, $vfm, $vfn, $vfo, $vfp, $vfq, $vfr, $vfs, $vft, $vfu, $vfv, $vfw, $vfx, $vfy, $vfz, $vga, $vgb, $vgc, $vgd); $z = max($vge, $vgf, $vgg, $vgh, $vgi, $vgj, $vgk, $vgl, $vgm, $vgn, $vgo, $vgp, $vgq, $vgr, $vgs, $vgt, $vgu, $vgv, $vgw, $vgx, $vgy, $vgz, $vha, $vhb, $vhc, $vhd, $vhe, $vhf, $vhg, $vhh, $vhi, $vhj); $z = max($vhk, $vhl, $vhm, $vhn, $vho, $vhp, $vhq, $vhr, $vhs, $vht, $vhu, $vhv, $vhw, $vhx, $vhy, $vhz, $via, $vib, $vic, $vid, $vie, $vif, $vig, $vih, $vii, $vij, $vik, $vil, $vim, $vin, $vio, $vip); $z = max($viq, $vir, $vis, $vit, $viu, $viv, $viw, $vix, $viy, $viz, $vja, $vjb, $vjc, $vjd, $vje, $vjf, $vjg, $vjh, $vji, $vjj, $vjk, $vjl, $vjm, $vjn, $vjo, $vjp, $vjq, $vjr, $vjs); end
 validate: 0 ~

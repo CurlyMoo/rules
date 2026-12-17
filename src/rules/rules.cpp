@@ -1590,6 +1590,15 @@ static int8_t rule_prepare(char **text,
           logprintf_P(F("ERROR: Empty parentheses (%d)"), pos);
           return -1;
         }
+        /*
+         * A group of one character is dropped, so that character can only be a
+         * number. Otherwise "$a(;)end" lost its parentheses and the ';' started
+         * a statement in the middle of the group.
+         */
+        if(pos+2 < *len && getval((*text)[pos+2]) == ')' && !isdigit(getval((*text)[pos+1]))) {
+          logprintf_P(F("ERROR: Unexpected token inside parentheses (%d)"), pos);
+          return -1;
+        }
         l_lparen_pos = 0;
         if(nrhooks >= 0 && nrhooks < 32) {
           paren_mask &= ~(1UL << nrhooks);
@@ -4171,6 +4180,30 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             } break;
           }
         }
+        if((type == TFUNCTION || type == TEVENT) && (prev == TTHEN || prev == TSEMICOLON || prev == TELSE || prev == TEND)) {
+          /* A call as statement ends with its ';', "foo(1) * 3;" has no meaning */
+          uint8_t t1 = 0;
+          uint16_t s1 = 0, l1 = 0;
+          uint16_t i = pos+1;
+          if(lexer_peek(text, i, &t1, &s1, &l1) >= 0 && t1 == LPAREN) {
+            uint16_t depth = 0;
+            while(lexer_peek(text, i, &t1, &s1, &l1) >= 0) {
+              if(t1 == LPAREN) {
+                depth++;
+              } else if(t1 == RPAREN) {
+                depth--;
+                if(depth == 0) {
+                  break;
+                }
+              }
+              i++;
+            }
+            if(lexer_peek(text, i+1, &t1, &s1, &l1) >= 0 && t1 != TSEMICOLON) {
+              logprintf_P(F("ERROR: Expected ';' after the call at the start of a statement (%d)"), pos);
+              return -1;
+            }
+          }
+        }
         if(type == TVAR && (prev == TTHEN || prev == TSEMICOLON || prev == TELSE || prev == TEND)) {
           /*
            * A statement that starts with a variable is an assignment, "$a = 1;",
@@ -4579,10 +4612,13 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case TEVENT:
           case TVAR: {
           } break;
+          /* The lexer refuses every other token */
+          /* LCOV_EXCL_START*/
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
           } break;
+          /* LCOV_EXCL_STOP*/
         }
 
         uint16_t tmp = pos;
@@ -5306,10 +5342,13 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
               ret = TFUNCTION;
             }
           } break;
+          /* The lexer refuses every other token */
+          /* LCOV_EXCL_START*/
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
           } break;
+          /* LCOV_EXCL_STOP*/
         }
       } break;
       case TOPERATOR: {
@@ -5373,10 +5412,13 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
           case RPAREN:
           case TTHEN: {
           } break;
+          /* The lexer refuses every other token */
+          /* LCOV_EXCL_START*/
           default: {
             logprintf_P(F("ERROR: Unexpected token (%d)"), __LINE__);
             return -1;
           } break;
+          /* LCOV_EXCL_STOP*/
         }
 
         lexer_clear(obj, text, in_child, pos);
