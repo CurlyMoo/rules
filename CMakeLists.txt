@@ -31,6 +31,8 @@ endif()
 
 string(TOUPPER ${CMAKE_BUILD_TYPE} BUILD_TYPE)
 add_definitions(-D${BUILD_TYPE})
+# Objects with the edges of the tables, for the tests
+add_definitions(-DRULES_TEST_OBJECTS)
 
 if(NOT WIN32)
   string(ASCII 27 Esc)

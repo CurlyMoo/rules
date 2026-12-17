@@ -279,6 +279,14 @@ A function is written by using the function name followed by at least one openin
 [string]([arguments], [arguments], ...)
 ```
 
+A function can also be the method of an object. The object name and the method name are separated by a dot, without spaces.
+
+```
+[object].[method]([arguments], [arguments], ...)
+```
+
+For example `MQTT.publish('topic', 'payload');`. Object and method names are case insensitive, just like function names. A function without an object, like `max(1, 2)`, is a method of object 0.
+
 Functions and events can have one or more arguments. Arguments are given inside the parenthesis and are delimited by a `comma`. E.g.
 ```ruby
 max(1, 2, 3);
@@ -656,6 +664,22 @@ Functions are modular. Both are programmed in C just as the libary itself.
 
 When creating a new function it should be added to the `rule_functions` arrays. The structure of the list items are self-explanatory. Each function or operator reside in their own seperate source files.
 
+The functions in `rule_functions` are the methods of object 0. More objects are added to the `rule_objects` array in `function.cpp`, the first entry is object 1. Every object has a name, a list of methods like `rule_functions`, and the number of methods. A host defines both `rule_objects` and `nr_rule_objects`, also when it has no objects. There can be 255 objects next to object 0, and every object (including object 0) can have 255 methods.
+
+```
+static struct rule_function_t mqtt_methods[] = {
+  { "publish", mqtt_publish_callback },
+  { "subscribe", mqtt_subscribe_callback }
+};
+
+struct rule_object_t rule_objects[] = {
+  { "MQTT", mqtt_methods, sizeof(mqtt_methods)/sizeof(mqtt_methods[0]) }
+};
+uint16_t nr_rule_objects = sizeof(rule_objects)/sizeof(rule_objects[0]);
+```
+
+The unittests define objects with the edges of these tables (`RULES_TEST_OBJECTS`, see `function.cpp`).
+
 A function is formatted with just a single parameters:
 
 ```c
@@ -801,7 +825,7 @@ The `OP_JMP` is the only opcode that allows us to jump to other (forward) locati
 - `OP_PUSH`: Pushes heap values on the stack to be used as function parameters
   - 1 Location on the heap which is pushed on top of the stack (value < 0, 3 is 0) | Location on the varstack which is pushed on top of the stack (value 1 - 255, 3 is 1)[^1] / 3 A 1 if 1 is a location on the varstack, otherwise 0
 - `OP_CALL`: Calls an internal function or external event
-  - 1 Heap location to store the result / 2 Function index (0 - 255), or the location of the name of the event on the varstack (0 - 254) / 3 A 0 if this is an internal function, 1 if this is an external event. Bit 1 (+2) is set when the values of the call are assigned to more variables: they stay on the stack for the `OP_SETVAL`s behind the call, that take the first value left (their `b` is 0)
+  - 1 Heap location to store the result / 2 Object (0 - 255, 0 is a function without an object), or the location of the name of the event on the varstack (0 - 254) / 3 Method (0 - 254) of the object, or 255 if this is an external event. When the call is directly followed by an `OP_SETVAL` with a `b` of 0, the values of the call are assigned to more variables: they stay on the stack for those `OP_SETVAL`s, that take the first value left
 - `OP_CLEAR`: Fully clears the stack. When a function or event call doesn't result in setting a variable, this additional opcode is called to still clear the stack.
 - `OP_RET`: Defines the end of the bytecode / 1 The number of return values of the event on the top of the stack
 

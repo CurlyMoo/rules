@@ -286,21 +286,67 @@ int8_t rule_by_name(struct rules_t **rules, uint8_t nrrules, char *name) {
   return -1;
 }
 
+/* The call of a method is stored as one byte for the object and one for the method */
+#define RULE_MAX_METHODS 255
+#define RULE_MAX_OBJECTS 255
+/* The method of an OP_CALL that is the call of an event */
+#define RULE_CALL_EVENT 255
+
+/* Is this the name of a function, or of an object or a method of an object (case insensitive) */
+static uint8_t is_call_name(char *text, uint16_t pos, uint16_t size, const char *name) {
+  uint16_t x = 0;
+
+  if(strlen(name) != size) {
+    return 0;
+  }
+  for(x=0;x<size;x++) {
+    if(tolower((unsigned char)getval(text[pos+x])) != tolower((unsigned char)name[x])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int16_t is_method(char *text, uint16_t pos, uint16_t size, struct rule_function_t *methods, uint16_t nrmethods) {
+  uint16_t i = 0;
+
+  for(i=0;i<nrmethods && i<RULE_MAX_METHODS;i++) {
+    if(is_call_name(text, pos, size, methods[i].name)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/*
+ * Returns the object (the high byte) and the method (the low byte) of
+ * "function" or "Object.method".
+ */
 static int32_t is_function(char *text, uint16_t *pos, uint16_t size) {
-  uint16_t i = 0, len = 0;
-  for(i=0;i<nr_rule_functions;i++) {
-    len = strlen(rule_functions[i].name);
-    if(size == len) {
-      uint16_t x = 0;
-      for(x=0;x<len;x++) {
-        char cpy = getval(text[*pos+x]);
-        if(tolower((unsigned char)cpy) != tolower((unsigned char)rule_functions[i].name[x])) {
-          break;
-        }
-      }
-      if(x == len) {
-        return i;
-      }
+  uint16_t i = 0, dot = 0;
+  int16_t method = -1;
+
+  /* The name of a function is at least three characters, see the lexer */
+  if(size < 3) {
+    return -1;
+  }
+
+  if((method = is_method(text, *pos, size, rule_functions, nr_rule_functions)) > -1) {
+    return method;
+  }
+
+  for(dot=1;dot<size-1;dot++) {
+    if(getval(text[*pos+dot]) == '.') {
+      break;
+    }
+  }
+  if(dot >= size-1) {
+    return -1;
+  }
+  for(i=0;i<nr_rule_objects && i<RULE_MAX_OBJECTS;i++) {
+    if(is_call_name(text, *pos, dot, rule_objects[i].name) &&
+       (method = is_method(text, *pos+dot+1, size-dot-1, rule_objects[i].methods, rule_objects[i].nrmethods)) > -1) {
+      return ((i+1) << 8) | method;
     }
   }
 
@@ -747,7 +793,11 @@ static int16_t lexer_peek_walk(char **text, uint16_t skip, uint8_t *type, uint16
         *len = sizeof(struct vm_vptr_t);
         i += sizeof(struct vm_vptr_t);
       } break;
-      case TFUNCTION:
+      case TFUNCTION: {
+        /* The object and the method */
+        *len = 3;
+        i += 3;
+      } break;
       case TOPERATOR: {
         *len = 2;
         i += 2;
@@ -1680,6 +1730,7 @@ static int8_t rule_prepare(char **text,
       char chr = getval((*text)[a]);
 
       int16_t len1 = 0;
+      int32_t fn = 0;
       for(a=(pos);a<*len;a++) {
         chr = getval((*text)[a]);
         if(chr == ' ' || chr == '(' || chr == ')' || chr == ',' || chr == ';') {
@@ -1703,7 +1754,7 @@ static int8_t rule_prepare(char **text,
         cpy[a] = getval((*text)[pos+a]);
       }
 
-      if((len1 = is_function((*text), &pos, b)) > -1) {
+      if((fn = is_function((*text), &pos, b)) > -1) {
         /*
          * A function name without arguments, as in "$a = round;", would be
          * counted as a call below but is not one.
@@ -1735,7 +1786,8 @@ static int8_t rule_prepare(char **text,
 
         nrtokens++;
         setval((*text)[tpos], TFUNCTION); tpos++;
-        setval((*text)[tpos], len1); tpos++;
+        setval((*text)[tpos], (fn >> 8) & 0xFF); tpos++;
+        setval((*text)[tpos], fn & 0xFF); tpos++;
         if(ctx != TASSIGN) {
           do_clear = 1;
         }
@@ -3925,7 +3977,12 @@ uint16_t lexer_clear(struct rules_t *obj, char **text, uint16_t start, uint16_t 
         }
         i += sizeof(struct vm_vptr_t);
       } break;
-      case TFUNCTION:
+      case TFUNCTION: {
+        if(nr >= start && nr <= end) {
+          x += 3;
+        }
+        i += 3;
+      } break;
       case TOPERATOR: {
         if(nr >= start && nr <= end) {
           x += 2;
@@ -5309,12 +5366,13 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
             if(type == TEVENT) {
               if(in_child > 0) {
                 uint16_t idx = varstack_add(text, start+1, len, 1);
-                bc_parent(obj, OP_CALL, ++mathcnt, idx/sizeof(struct vm_vchar_t), (in_child == multi_call) ? 3 : 1);
+                bc_parent(obj, OP_CALL, ++mathcnt, idx/sizeof(struct vm_vchar_t), RULE_CALL_EVENT);
                 val = mathcnt;
               }
             } else {
-              uint8_t var = getval((*text)[start+1]);
-              bc_parent(obj, OP_CALL, ++mathcnt, var, (in_child == multi_call) ? 2 : 0);
+              /* The object and the method of the function */
+              uint8_t object = getval((*text)[start+1]), method = getval((*text)[start+2]);
+              bc_parent(obj, OP_CALL, ++mathcnt, object, method);
               val = mathcnt;
             }
 
@@ -5823,6 +5881,18 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
  * clear the stack: more values are dropped. Used for the result of a function
  * and for the value an event returns.
  */
+/*
+ * The values of a call that is assigned to more variables stay on the stack:
+ * it is followed by an OP_SETVAL that takes its value from the stack (b is 0).
+ * That opcode is only generated behind such a call. The bytecode always ends
+ * with an OP_RET, so there is always an opcode behind a call.
+ */
+static uint8_t vm_values_kept(struct rules_t *obj, uint16_t pos) {
+  struct vm_top_t *next = (struct vm_top_t *)&obj->bc.buffer[pos];
+
+  return gettype(next->type) == OP_SETVAL && getval(next->b) == 0 && getval(next->c) == VM_VALUE_HEAP;
+}
+
 static int8_t vm_store_result(struct rules_t *obj, int16_t a) {
     switch(rules_type(1)) {
       case VNULL: {
@@ -6655,15 +6725,18 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
   STEP_CALL: {
     struct vm_top_t *node = (struct vm_top_t *)&obj->bc.buffer[pos];
     int16_t a = vm_val_pos((int8_t)getval(node->a));
-    /* b is the index of a function or the position of an event in the variable stack */
-    uint16_t b = (uint8_t)getval(node->b);
     /*
-     * Bit 0 of c tells a function (0) from an event (1). Bit 1 is set when the
-     * values of the call are assigned to more variables: they stay on the
-     * stack for the OP_SETVALs that follow.
+     * b is the object and c the method of a function. For an event c is
+     * RULE_CALL_EVENT, and b is the position of the name of the event in the
+     * variable stack.
      */
-    uint16_t c = (int8_t)getval(node->c) & 1;
-    uint8_t keep = ((int8_t)getval(node->c) & 2) ? 1 : 0;
+    uint16_t b = (uint8_t)getval(node->b);
+    uint16_t c = (uint8_t)getval(node->c);
+    /*
+     * When the values of the call are assigned to more variables, the call is
+     * followed by OP_SETVALs that take them from the stack. They stay there.
+     */
+    uint8_t keep = vm_values_kept(obj, pos+sizeof(struct vm_top_t));
 
 #if RULES_VALIDATE_BYTECODE
     if((int8_t)getval(node->a) > 0) {
@@ -6672,14 +6745,9 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       return -1;
       /* LCOV_EXCL_STOP*/
     }
-    if((int8_t)getval(node->c) < 0 || (int8_t)getval(node->c) > 3) {
-      /* LCOV_EXCL_START*/
-      logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
-      return -1;
-      /* LCOV_EXCL_STOP*/
-    }
-    if((c == 0 && b >= nr_rule_functions) ||
-       (c == 1 && (b+1)*sizeof(struct vm_vchar_t) > varstack->nrbytes)) {
+    if((c != RULE_CALL_EVENT && b == 0 && c >= nr_rule_functions) ||
+       (c != RULE_CALL_EVENT && b > 0 && (b > nr_rule_objects || c >= rule_objects[b-1].nrmethods)) ||
+       (c == RULE_CALL_EVENT && (b+1)*sizeof(struct vm_vchar_t) > varstack->nrbytes)) {
       /* LCOV_EXCL_START*/
       logprintf_P(F("FATAL: Internal error in %s #%d pos (%d)"), __FUNCTION__, __LINE__, pos/4);
       return -1;
@@ -6693,9 +6761,10 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
     }
 #endif
 
-    if(c == 0) {
-      if(rule_functions[b].callback() != 0) {
-        logprintf_P(F("FATAL: function call '%s' failed"), rule_functions[b].name);
+    if(c != RULE_CALL_EVENT) {
+      struct rule_function_t *method = (b == 0) ? &rule_functions[c] : &rule_objects[b-1].methods[c];
+      if(method->callback() != 0) {
+        logprintf_P(F("FATAL: function call '%s' failed"), method->name);
         return -1;
       }
       /*
@@ -6802,7 +6871,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
        * the position to continue at.
        */
       struct vm_top_t *call = (struct vm_top_t *)&obj->bc.buffer[pos-sizeof(struct vm_top_t)];
-      if(((int8_t)getval(call->c) & 2) != 0) {
+      if(vm_values_kept(obj, pos) > 0) {
         /* The values stay on the stack for the variables that are assigned */
       } else if((int8_t)getval(call->a) != 0) {
         if(nrret >= 1) {

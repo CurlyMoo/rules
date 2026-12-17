@@ -2963,6 +2963,33 @@ validate: 462 [1]$a = 3[1]$x = 4[1]$y = 6[2]$r = 4[2]$s = az[2]$t = c
 run: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
 run: 462 [1]$a = 3[1]$x = 4[1]$y = 6[2]$r = 4[2]$s = az[2]$t = c
 
+# A function can be the method of an object, "Object.method()"
+rule: if 1 == 1 then $a = Test.max(1, 4); $b = Test.min(7, 3); $c = Test.concat('x', 'y'); end
+validate: 249 [1]$a = 4[1]$b = 3[1]$c = xy
+run: 249 [1]$a = 4[1]$b = 3[1]$c = xy
+
+# Objects and methods are case insensitive, and can be mixed with functions and with each other
+rule: if 1 == 1 then $a = test.MAX(2, 5); $b = max(1, Test.max(2, 9)); $c = Test.max(Test.min(5, 2), Big.m0(1, 0)); $d = Test.concat(concat('a', 'b'), 'c'); end
+validate: 374 [1]$a = 5[1]$b = 9[1]$c = 2[1]$d = abc
+run: 374 [1]$a = 5[1]$b = 9[1]$c = 2[1]$d = abc
+
+# A method can give more values, and can be used in a condition
+rule: if Test.max(1, 2) == 2 then $a, $b, $c = Test.split('1,2,3', ','); end
+validate: 269 [1]$a = 1[1]$b = 2[1]$c = 3
+run: 269 [1]$a = 1[1]$b = 2[1]$c = 3
+
+# The methods of an event argument and of the result of an event
+rule: on foo($a) then $a; end if 1 == 1 then $x = Test.max(foo(3), 2); $y = Test.min(2, foo(7)); end
+validate: 119 [1]$a = NULL
+validate: 257 [1]$a = 7[2]$x = 3[2]$y = 2
+run: 119 [1]$a = NULL
+run: 257 [1]$a = 7[2]$x = 3[2]$y = 2
+
+# The last methods of an object with 255 methods, and the last of 255 objects
+rule: if 1 == 1 then $a = Big.m0(1, 2); $b = Big.m1(1, 2); $c = Big.m2('a', 'b'); $d = Big.m253(5, 6); $e = Big.m254('c', 'd'); $f = Last.max(3, 8); end
+validate: 414 [1]$a = 2[1]$b = 1[1]$c = ab[1]$d = 5[1]$e = cd[1]$f = 8
+run: 414 [1]$a = 2[1]$b = 1[1]$c = ab[1]$d = 5[1]$e = cd[1]$f = 8
+
 fail: 1
 
 rule:  
@@ -4129,5 +4156,46 @@ run: 0 ~
 
 # More than 255 variables is refused
 rule: on bar($b) then $z = max($vaa, $vab, $vac, $vad, $vae, $vaf, $vag, $vah, $vai, $vaj, $vak, $val, $vam, $van, $vao, $vap, $vaq, $var, $vas, $vat, $vau, $vav, $vaw, $vax, $vay, $vaz, $vba, $vbb, $vbc, $vbd, $vbe, $vbf); $z = max($vbg, $vbh, $vbi, $vbj, $vbk, $vbl, $vbm, $vbn, $vbo, $vbp, $vbq, $vbr, $vbs, $vbt, $vbu, $vbv, $vbw, $vbx, $vby, $vbz, $vca, $vcb, $vcc, $vcd, $vce, $vcf, $vcg, $vch, $vci, $vcj, $vck, $vcl); $z = max($vcm, $vcn, $vco, $vcp, $vcq, $vcr, $vcs, $vct, $vcu, $vcv, $vcw, $vcx, $vcy, $vcz, $vda, $vdb, $vdc, $vdd, $vde, $vdf, $vdg, $vdh, $vdi, $vdj, $vdk, $vdl, $vdm, $vdn, $vdo, $vdp, $vdq, $vdr); $z = max($vds, $vdt, $vdu, $vdv, $vdw, $vdx, $vdy, $vdz, $vea, $veb, $vec, $ved, $vee, $vef, $veg, $veh, $vei, $vej, $vek, $vel, $vem, $ven, $veo, $vep, $veq, $ver, $ves, $vet, $veu, $vev, $vew, $vex); $z = max($vey, $vez, $vfa, $vfb, $vfc, $vfd, $vfe, $vff, $vfg, $vfh, $vfi, $vfj, $vfk, $vfl, $vfm, $vfn, $vfo, $vfp, $vfq, $vfr, $vfs, $vft, $vfu, $vfv, $vfw, $vfx, $vfy, $vfz, $vga, $vgb, $vgc, $vgd); $z = max($vge, $vgf, $vgg, $vgh, $vgi, $vgj, $vgk, $vgl, $vgm, $vgn, $vgo, $vgp, $vgq, $vgr, $vgs, $vgt, $vgu, $vgv, $vgw, $vgx, $vgy, $vgz, $vha, $vhb, $vhc, $vhd, $vhe, $vhf, $vhg, $vhh, $vhi, $vhj); $z = max($vhk, $vhl, $vhm, $vhn, $vho, $vhp, $vhq, $vhr, $vhs, $vht, $vhu, $vhv, $vhw, $vhx, $vhy, $vhz, $via, $vib, $vic, $vid, $vie, $vif, $vig, $vih, $vii, $vij, $vik, $vil, $vim, $vin, $vio, $vip); $z = max($viq, $vir, $vis, $vit, $viu, $viv, $viw, $vix, $viy, $viz, $vja, $vjb, $vjc, $vjd, $vje, $vjf, $vjg, $vjh, $vji, $vjj, $vjk, $vjl, $vjm, $vjn, $vjo, $vjp, $vjq, $vjr, $vjs); end
+validate: 0 ~
+run: 0 ~
+
+# The method of an object must exist in that object, and needs parentheses
+rule: if 1 == 1 then $a = Test.nope(1); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Nope.max(1); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Test.max; end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = x7.max(1, 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Last.min(1, 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Big.m255(1, 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = .max(1, 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Test.(1, 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Test..max(1, 2); end
+validate: 0 ~
+run: 0 ~
+
+rule: if 1 == 1 then $a = Test.max.max(1, 2); end
 validate: 0 ~
 run: 0 ~
