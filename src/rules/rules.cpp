@@ -5819,19 +5819,19 @@ static int16_t rule_create(char **text, struct rules_t *obj) {
 }
 
 /*
- * Move the value on the top of the stack into heap slot (offset) a of the
- * rule and remove it from the stack. Used for the result of a function and
- * for the value an event returns.
+ * Move the first value on the stack into heap slot (offset) a of the rule and
+ * clear the stack: more values are dropped. Used for the result of a function
+ * and for the value an event returns.
  */
 static int8_t vm_store_result(struct rules_t *obj, int16_t a) {
-    switch(rules_type(-1)) {
+    switch(rules_type(1)) {
       case VNULL: {
         vm_heap_drop(obj, a);
         struct vm_vnull_t *upd = (struct vm_vnull_t *)&obj->heap->buffer[a];
         setval(upd->type, VNULL);
       } break;
       case VINTEGER: {
-        int32_t x = rules_tointeger(-1);
+        int32_t x = rules_tointeger(1);
         vm_heap_drop(obj, a);
         struct vm_vinteger_t *upd = (struct vm_vinteger_t *)&obj->heap->buffer[a];
         setval(upd->type, VINTEGER);
@@ -5843,14 +5843,14 @@ static int8_t vm_store_result(struct rules_t *obj, int16_t a) {
         /*
          * rules_type only returns VCHAR for a VPTR at a valid position of the stack
          */
-        int16_t offset = getval(stack->nrbytes)-vm_val_pos(-1);
+        int16_t offset = vm_val_pos(1);
         struct vm_vptr_t *node = (struct vm_vptr_t *)&stack->buffer[offset];
 
         struct vm_vptr_t *upd = (struct vm_vptr_t *)&obj->heap->buffer[a];
         vm_heap_setptr(upd, getval(node->value));
       } break;
       case VFLOAT: {
-        float f = rules_tofloat(-1);
+        float f = rules_tofloat(1);
         uint32_t x = 0;
         float2uint32(f, &x);
 
@@ -5870,7 +5870,9 @@ static int8_t vm_store_result(struct rules_t *obj, int16_t a) {
       /* LCOV_EXCL_STOP*/
     }
 
-  rules_remove(-1);
+  while(rules_gettop() > 0) {
+    rules_remove(1);
+  }
   return 0;
 }
 
@@ -6702,7 +6704,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
        * used to tell the two apart: the result of the first call of a rule,
        * for example "$s = concat('x', 'y');", was dropped.
        */
-      if(keep == 0 && rules_gettop() == 1 && (int8_t)getval(node->a) != 0) {
+      if(keep == 0 && rules_gettop() >= 1 && (int8_t)getval(node->a) != 0) {
         if(vm_store_result(obj, a) < 0) {
           /* LCOV_EXCL_START*/
           return -1;
@@ -6803,7 +6805,7 @@ static int8_t rule_run_impl(struct rules_t *obj, uint8_t validate) {
       if(((int8_t)getval(call->c) & 2) != 0) {
         /* The values stay on the stack for the variables that are assigned */
       } else if((int8_t)getval(call->a) != 0) {
-        if(nrret == 1) {
+        if(nrret >= 1) {
           if(vm_store_result(obj, vm_val_pos((int8_t)getval(call->a))) < 0) {
             /* LCOV_EXCL_START*/
             return -1;

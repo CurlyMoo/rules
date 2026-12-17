@@ -2923,12 +2923,12 @@ run: 158 [1]$a = NULL[1]$x = NULL
 run: 209 [2]$z = 1
 run: 373 [1]$a = 3[1]$x = 4[2]$z = 1[3]$p = 4[3]$q = NULL[3]$r = NULL[3]$s = NULL
 
-# More values assigned to one variable gives NULL
+# More values where one value is needed: the first one is used
 rule: on foo($a) then $x = $a + 1; $y = $a * 2; $x, $y; end if 1 == 1 then $p = foo(3); $q = foo(2) + 1; end
 validate: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
-validate: 271 [1]$a = 2[1]$x = 3[1]$y = 4[2]$p = NULL[2]$q = NULL
+validate: 271 [1]$a = 2[1]$x = 3[1]$y = 4[2]$p = 4[2]$q = 4
 run: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
-run: 271 [1]$a = 2[1]$x = 3[1]$y = 4[2]$p = NULL[2]$q = NULL
+run: 271 [1]$a = 2[1]$x = 3[1]$y = 4[2]$p = 4[2]$q = 4
 
 # Strings and variables that were not set are returned
 rule: on foo then $s = 'a'; $t = concat($s, 'b'); $s, $t, $u; end if 1 == 1 then $p, $q, $r = foo(); end
@@ -2955,6 +2955,13 @@ validate: 331 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2[3]$r = 2[3]$s = 1
 run: 163 [1]$x = 1[1]$y = 2
 run: 265 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2
 run: 331 [1]$x = 1[1]$y = 2[2]$p = 1[2]$q = 2[3]$r = 2[3]$s = 1
+
+# A call with more values where one value is needed gives the first value, also as argument and in a condition
+rule: on foo($a) then $x = $a + 1; $y = $a * 2; $x, $y; end if foo(3) == 4 then $r = max(foo(3), 2); $s = concat(split('a,b', ','), 'z'); $t = split('c,d', ','); end
+validate: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+validate: 462 [1]$a = 3[1]$x = 4[1]$y = 6[2]$r = 4[2]$s = az[2]$t = c
+run: 201 [1]$a = NULL[1]$x = NULL[1]$y = NULL
+run: 462 [1]$a = 3[1]$x = 4[1]$y = 6[2]$r = 4[2]$s = az[2]$t = c
 
 fail: 1
 

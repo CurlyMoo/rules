@@ -269,7 +269,7 @@ on bar then
 end
 ```
 
-The variables take the values in order. A variable without a value gets `NULL` and values without a variable are dropped. Used anywhere else, for example `$a = minmax(5, 3);`, an event or function with more values gives `NULL`.
+The variables take the values in order. A variable without a value gets `NULL` and values without a variable are dropped. Used anywhere else, for example `$a = minmax(5, 3);`, only the first value is used and the others are dropped.
 
 ### Functions
 
