@@ -2990,6 +2990,13 @@ rule: if 1 == 1 then $a = Big.m0(1, 2); $b = Big.m1(1, 2); $c = Big.m2('a', 'b')
 validate: 414 [1]$a = 2[1]$b = 1[1]$c = ab[1]$d = 5[1]$e = cd[1]$f = 8
 run: 414 [1]$a = 2[1]$b = 1[1]$c = ab[1]$d = 5[1]$e = cd[1]$f = 8
 
+# The arguments that an event doesn't use are dropped when it returns
+rule: on foo($a) then $a; end if 1 == 1 then $x = foo(1, 2, 3); end
+validate: 119 [1]$a = NULL
+validate: 206 [1]$a = 1[2]$x = 1
+run: 119 [1]$a = NULL
+run: 206 [1]$a = 1[2]$x = 1
+
 fail: 1
 
 rule:  
