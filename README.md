@@ -42,6 +42,11 @@ ESP ready, high performant and low resources rules library written in C.
 	 * [Preparing](#preparing)
 	 * [Parsing](#parsing)
 	 * [2nd heap](#2nd-heap)
+* [Benchmarks](#benchmarks)
+	 * [Method](#method)
+	 * [ESP8266](#esp8266)
+	 * [Host](#host)
+	 * [Conclusions](#conclusions)
 
 ---
 ---
@@ -965,3 +970,76 @@ rule #1, pos: 6, op_id: 22, op: OP_RET
 ```
 
 To conclude. The minimal amount of temporary slots needed to store temporary values is 2. The rules library tries to calculate this minimal amount or at least the amount as close as it can get to minimize the heap size.
+
+## Benchmarks
+
+The library is compared with Lua 5.1, the language of NodeMCU, on five small cases that are in the style of the unit tests: arithmetic, conditions, function calls, strings and an event call with a return value. The cases, the harnesses and the instructions to repeat the measurements are in [`benchmark/`](benchmark/README.md).
+
+### Method
+
+Every case is a rule of this library and the same logic in Lua. Per case the table shows:
+
+- **load**: the time to load the rule: parsing, creating the bytecode and the validation run.
+- **run**: the mean time of one run of the rule, after a warm-up.
+- **memory**: for the rules the bytes of bytecode and heap, for Lua the heap that the case took.
+
+Variables are callbacks of the host in the rules and globals in Lua. The numbers of one table were measured on one machine in one session and are comparable to each other. The numbers of different machines are not.
+
+### ESP8266
+
+An ESP8266 at 80 MHz. The rules and stock Lua 5.1.5 were built with the same Arduino toolchain. NodeMCU is the 3.0.0 float build (Lua 5.1.4), which is a modified Lua. Stock Lua uses `double`, the rules their own 27 bit floats. Last of 3 rounds, runs per case: 2000.
+
+Time of one run, in microseconds:
+
+| case | rules | NodeMCU Lua | stock Lua 5.1.5 |
+|---|---:|---:|---:|
+| arithmetic | 131.0 | 266.7 | 61.8 |
+| conditions | 111.3 | 40.6 | 37.4 |
+| functions | 148.7 | 125.9 | 71.7 |
+| strings | 688.4 | 463.9 | 248.3 |
+| event + return | 145.6 | 39.0 | 35.7 |
+
+Time to load, in milliseconds:
+
+| case | rules | NodeMCU Lua | stock Lua 5.1.5 |
+|---|---:|---:|---:|
+| arithmetic | 5.6 | 4.8 | 2.6 |
+| conditions | 5.9 | 6.7 | 2.9 |
+| functions | 5.5 | 5.4 | 2.5 |
+| strings | 6.2 | 4.3 | 2.3 |
+| event + return | 6.8 | 5.4 | 2.4 |
+
+Memory per case, in bytes:
+
+| case | rules (bytecode + heap) | NodeMCU Lua | stock Lua 5.1.5 |
+|---|---:|---:|---:|
+| arithmetic | 56 + 20 | 1206 | 3172 |
+| conditions | 72 + 40 | 1331 | 2065 |
+| functions | 60 + 24 | 1600 | 1881 |
+| strings | 56 + 12 | 1506 | 1779 |
+| event + return | 28 + 12 | 1184 | 1670 |
+
+Loading a rule took 8 to 16 bytes of the heap of the device in the rounds after the first one; the rules themselves live in the memory pool that the host gives them. It is not recorded whether the rules were measured before or after the change that removed the allocation per value on the stack (`rules_push*`); measure again after updating.
+
+### Host
+
+x86-64 Linux, Release build, the best of several runs, after the change that removed the allocation per value on the stack. Time of one run, in nanoseconds:
+
+| case | rules | Lua 5.1.5 |
+|---|---:|---:|
+| arithmetic | 403 | 579 |
+| conditions | 445 | 277 |
+| functions | 522 | 522 |
+| strings | 1238 | 530 |
+| event + return | 423 | 91 |
+
+Loading takes 29 to 61 microseconds for the rules and 22 to 75 for Lua, with no consistent difference; these times are dominated by cold caches, and the first case is always the slowest. The memory is, as on the ESP, in the order of tens of bytes for a rule and 2 KB for Lua (2034 to 2454 bytes).
+
+### Conclusions
+
+- **Speed.** The rules are not faster than Lua 5.1. Against the NodeMCU Lua they are twice as fast on the arithmetic case, comparable on functions (Lua is 1.2 times faster) and strings (1.5 times), and slower on conditions (2.7 times) and on an event call with a return value (3.7 times). Against stock Lua 5.1.5, which is faster than NodeMCU's Lua, Lua is 2 to 4 times faster in every case on the ESP. On the host it is 1.6 to 4.6 times faster on conditions, strings and events, and equal or slower on functions and arithmetic. The arithmetic case uses the power operator twice, which is expensive in NodeMCU's Lua (4 times slower than stock Lua) and probably explains why the rules win that case; it should not be read as faster arithmetic in general.
+- **Memory.** A rule takes tens of bytes, where Lua takes more than a kilobyte for the same logic: 12 to 30 times less than NodeMCU's Lua. On a device with 40 KB of free heap that is the reason to use the rules, not the speed.
+- **Loading** is comparable to NodeMCU's Lua, and a rule is also validated when it is loaded: both branches of every `if` are taken, so a rule with a mistake is refused while loading and not when the event fires.
+- **Enough?** The slowest rule takes 0.7 milliseconds on an ESP8266 at 80 MHz, the other four 0.15 milliseconds or less. For rules that react to sensors and switches that is plenty, a rule that must react within microseconds, or that computes on large amounts of data, belongs in the host.
+
+The remaining differences are in the design of the virtual machine: every value is copied onto a stack and removed again, and every variable is a callback of the host that looks up a name. That is also what makes the memory use predictable.
