@@ -43,17 +43,24 @@ of cold caches. Compare the ratios per case instead of the absolute numbers of d
 
 ## ESP8266, the rules and stock Lua 5.1.5 (Arduino)
 
-    esp8266/sync.sh [<unpacked lua-5.1.5 directory>]
+With arduino-cli and the ESP8266 core installed (`arduino-cli core install esp8266:esp8266`, with the board index of the
+ESP8266 core as additional URL), one command builds them:
 
-copies the library (and Lua) into the sketch folders `esp8266/bench_rules` and `esp8266/bench_lua`. Open one of them in
-the Arduino IDE (ESP8266 core, board NodeMCU 1.0, CPU 80 MHz, 160 MHz for a second series), or with `arduino-cli`:
+    esp8266/build.sh [-l <unpacked lua-5.1.5 directory>] [-f 80|160] [-n <runs>] [-b <fqbn>] [-p <port> [-m]] [rules|lua]
 
-    arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 esp8266/bench_rules
+It runs `sync.sh` (which copies the library, `bench_cases.h` and, with `-l`, the Lua 5.1.5 sources into the sketch folders
+`esp8266/bench_rules` and `esp8266/bench_lua`), compiles `bench_rules` and, with `-l`, `bench_lua` for the board (default
+`esp8266:esp8266:nodemcuv2`) at 80 MHz or 160 MHz, and writes the binaries to `esp8266/build/`. With `-p <port>` it flashes
+one of them (`rules`, the default, or `lua`) and with `-m` it then opens the serial monitor:
 
-and flash it. The table appears on the serial port (115200 baud) every 10 seconds, the first one is cold, take the second.
-`-DITER=n` (the runs per case, a multiple of 100, default 2000) can be set with `--build-property build.extra_flags=-DITER=n`.
-`sync.sh` also mutes the log output of the library, which is written to the serial port while loading and would be part
-of the load time. Stock Lua uses `double`, the rules use 27 bit floats.
+    esp8266/build.sh -l ~/lua-5.1.5 -f 80 -p /dev/ttyUSB0 -m rules
+
+Without arduino-cli the sketches can be opened in the Arduino IDE after `esp8266/sync.sh [<lua directory>]`: board NodeMCU
+1.0, CPU 80 MHz (160 MHz for a second series).
+
+The table appears on the serial port (115200 baud) every 10 seconds, the first one is cold, take the second. `-n` (a multiple
+of 100, default 2000) sets the runs per case. `sync.sh` also mutes the log output of the library, which is written to the
+serial port while loading and would be part of the load time. Stock Lua uses `double`, the rules use 27 bit floats.
 
 ## ESP8266, NodeMCU Lua
 
