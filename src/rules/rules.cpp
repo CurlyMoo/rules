@@ -2308,28 +2308,17 @@ uint8_t rules_type(int8_t pos) {
 }
 
 void rules_pushnil(void) {
-  unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
-  if(val == NULL) {
-    /* LCOV_EXCL_START*/
-    OUT_OF_MEMORY
-    /* LCOV_EXCL_STOP*/
-  }
-  memset(val, 0, rule_max_var_bytes());
+  unsigned char val[rule_max_var_bytes()] __attribute__((aligned(4)));
+  memset(val, 0, sizeof(val));
   struct vm_vnull_t *node = (struct vm_vnull_t *)val;
   node->type = VNULL;
 
   vm_stack_push(0, val);
-  FREE(val);
 }
 
 void rules_pushinteger(int nr) {
-  unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
-  if(val == NULL) {
-    /* LCOV_EXCL_START*/
-    OUT_OF_MEMORY
-    /* LCOV_EXCL_STOP*/
-  }
-  memset(val, 0, rule_max_var_bytes());
+  unsigned char val[rule_max_var_bytes()] __attribute__((aligned(4)));
+  memset(val, 0, sizeof(val));
   struct vm_vinteger_t *node = (struct vm_vinteger_t *)val;
   node->type = VINTEGER;
   setval(node->value[0], ((uint32_t)nr >> 16) & 0xFF);
@@ -2337,7 +2326,6 @@ void rules_pushinteger(int nr) {
   setval(node->value[2], ((uint32_t)nr) & 0xFF);
 
   vm_stack_push(0, val);
-  FREE(val);
 }
 
 void rules_pushfloat(float nr) {
@@ -2345,13 +2333,8 @@ void rules_pushfloat(float nr) {
   uint32_t x = 0;
   float2uint32(f, &x);
 
-  unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
-  if(val == NULL) {
-    /* LCOV_EXCL_START*/
-    OUT_OF_MEMORY
-    /* LCOV_EXCL_STOP*/
-  }
-  memset(val, 0, rule_max_var_bytes());
+  unsigned char val[rule_max_var_bytes()] __attribute__((aligned(4)));
+  memset(val, 0, sizeof(val));
   struct vm_vfloat_t *node = (struct vm_vfloat_t *)val;
 
   setval(node->type, VFLOAT | ((((uint32_t)x >> 29) & 0x7) << 5));
@@ -2360,27 +2343,20 @@ void rules_pushfloat(float nr) {
   setval(node->value[2], ((uint32_t)x >> 5) & 0xFF);
 
   vm_stack_push(0, val);
-  FREE(val);
 }
 
 void rules_pushstring(char *str) {
   uint16_t c = varstack_add(&str, 0, strlen(str), 0);
   assert(c >= 0);
 
-  unsigned char *val = (unsigned char *)MALLOC(rule_max_var_bytes());
-  if(val == NULL) {
-    /* LCOV_EXCL_START*/
-    OUT_OF_MEMORY
-    /* LCOV_EXCL_STOP*/
-  }
-  memset(val, 0, rule_max_var_bytes());
+  unsigned char val[rule_max_var_bytes()] __attribute__((aligned(4)));
+  memset(val, 0, sizeof(val));
   struct vm_vptr_t *node = (struct vm_vptr_t *)val;
 
   setval(node->type, VPTR);
   setval(node->value, c/sizeof(struct vm_top_t));
 
   vm_stack_push(0, val);
-  FREE(val);
 }
 
 /*
